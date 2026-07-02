@@ -243,7 +243,8 @@ function MonthAnalysis({ comparison, lines, year, month, curYear, curMonth, goTo
   const projection = isCurrent && day > 0 ? actual / elapsedFrac : actual;
 
   const OUT = ["T04", "T06", "T02", "T05"];   // salidas: inversión, ahorro, gasto, deuda
-  const TYPE_COLOR = { T02: "#ef4444", T04: "#3b82f6", T06: "#2dd4bf", T05: "#f59e0b" };
+  // Colores identidad por tipo (rojo reservado para "atención", no para el gasto)
+  const TYPE_COLOR = { T02: "#a78bfa", T04: "#3b82f6", T06: "#2dd4bf", T05: "#f59e0b" };
   const TYPE_ORDER_V = { T04: 1, T06: 2, T02: 3, T05: 4 };
 
   // "Esperado a día de hoy" según el día de cada línea de presupuesto (todas las salidas):
@@ -307,6 +308,10 @@ function MonthAnalysis({ comparison, lines, year, month, curYear, curMonth, goTo
     .sort((a, b) => byTypeClass(a, b) || (b.remaining - a.remaining));
   const totalUpcoming = upcoming.reduce((s, c) => s + c.remaining, 0);
 
+  // Esperado a día de hoy por tipo (para el estado de los agregados)
+  const typeExpected = {};
+  allCats.forEach((c) => { typeExpected[c.type_id] = (typeExpected[c.type_id] || 0) + c.expected; });
+
   // Drill-down: histórico de la categoría seleccionada
   useEffect(() => { setSel(null); }, [year, month]);
   useEffect(() => {
@@ -316,8 +321,20 @@ function MonthAnalysis({ comparison, lines, year, month, curYear, curMonth, goTo
       .then((r) => setTimeline(r.data.data)).finally(() => setLoadingTl(false));
   }, [sel, year, month]);
 
-  const catColor = (c) => !(c.budget > 0) ? "#64748b"
+  const catColor = (c) => !(c.budget > 0) ? "#eab308"   // gasto sin presupuesto → ámbar (a vigilar)
     : (c.actual > c.budget ? "#ef4444" : (isCurrent && c.actual > c.expected * 1.05 ? "#eab308" : "#22c55e"));
+  // Color del texto a juego con el estado de la barra (legible en oscuro)
+  const catTextCls = (c) => !(c.budget > 0) ? "text-amber-400"
+    : (c.actual > c.budget ? "text-red-400" : (isCurrent && c.actual > c.expected * 1.05 ? "text-amber-400" : "text-green-400"));
+  // Estado del agregado de un tipo
+  const typeTextCls = (k) => {
+    const tt = typeTot[k];
+    if (!tt) return "text-navy-500";
+    if (!(tt.budget > 0)) return tt.actual ? "text-amber-400" : "text-navy-500";
+    if (tt.actual > tt.budget) return "text-red-400";
+    if (isCurrent && tt.actual > (typeExpected[k] || 0) * 1.05) return "text-amber-400";
+    return "text-green-400";
+  };
 
   return (
     <div className="space-y-4">
@@ -331,7 +348,7 @@ function MonthAnalysis({ comparison, lines, year, month, curYear, curMonth, goTo
           </div>
           <div>
             <p className="text-navy-500 text-xs">Sale (todo)</p>
-            <p className="text-red-400 font-bold text-lg">{fmt(outflowTotal)}</p>
+            <p className="text-navy-100 font-bold text-lg">{fmt(outflowTotal)}</p>
           </div>
           <div>
             <p className="text-navy-500 text-xs">Neto</p>
@@ -357,10 +374,13 @@ function MonthAnalysis({ comparison, lines, year, month, curYear, curMonth, goTo
         </div>
       </div>
 
-      {/* Ritmo del gasto */}
+      {/* Ritmo de salidas (gasto + inversión + ahorro + deuda vs su presupuesto) */}
       <div className="bg-navy-800 border border-navy-700 rounded-xl p-5">
         <div className="flex items-center justify-between mb-3">
-          <p className="text-navy-300 text-sm font-medium">Ritmo de salidas</p>
+          <div>
+            <p className="text-navy-300 text-sm font-medium">Ritmo de salidas</p>
+            <p className="text-navy-500 text-[11px]">todas las salidas frente a su presupuesto</p>
+          </div>
           <span className={`text-xs font-semibold ${statusColor}`}>{status}</span>
         </div>
         <div className="relative h-5 bg-navy-900 rounded-full overflow-hidden">
@@ -370,7 +390,7 @@ function MonthAnalysis({ comparison, lines, year, month, curYear, curMonth, goTo
           )}
         </div>
         <div className="flex items-center justify-between mt-1.5 text-xs text-navy-500">
-          <span>Gastado <span className="text-white font-medium">{fmt(actual)}</span> de {fmt(budget)}</span>
+          <span>Salidas <span className="text-white font-medium">{fmt(actual)}</span> de {fmt(budget)} de ppto</span>
           {isCurrent && <span className="text-champagne">▲ esperado hoy ({Math.round(markerPct)}%)</span>}
         </div>
 
@@ -454,8 +474,8 @@ function MonthAnalysis({ comparison, lines, year, month, curYear, curMonth, goTo
                     <span className="text-xs font-bold uppercase tracking-wide" style={{ color: TYPE_COLOR[c.type_id] }}>
                       {c.type_label}
                     </span>
-                    <span className="text-navy-500 text-xs">
-                      {fmt(tt?.actual || 0)}{tt?.budget > 0 ? <span className="text-navy-600"> / {fmt(tt.budget)}</span> : null}
+                    <span className={`text-xs font-medium ${typeTextCls(c.type_id)}`}>
+                      {fmt(tt?.actual || 0)}{tt?.budget > 0 ? ` / ${fmt(tt.budget)}` : ""}
                     </span>
                   </div>
                 )}
@@ -468,9 +488,14 @@ function MonthAnalysis({ comparison, lines, year, month, curYear, curMonth, goTo
                   <div className="flex items-center justify-between gap-2 text-sm">
                     <span className="text-white truncate">{c.category_icon} {c.category_label}</span>
                     <span className="text-xs whitespace-nowrap">
-                      {c.budget > 0 && c.actual > c.budget
-                        ? <span className="text-red-400">+{fmt(c.actual - c.budget)}</span>
-                        : <span className="text-navy-400">{fmt(c.actual)}{c.budget > 0 ? ` / ${fmt(c.budget)}` : ""}</span>}
+                      {c.budget > 0 ? (
+                        <>
+                          <span className={catTextCls(c)}>{fmt(c.actual)} / {fmt(c.budget)}</span>
+                          {c.actual > c.budget && <span className="text-red-400"> · +{fmt(c.actual - c.budget)}</span>}
+                        </>
+                      ) : (
+                        <span className="text-amber-400">{fmt(c.actual)} <span className="text-amber-500/70">sin ppto</span></span>
+                      )}
                     </span>
                   </div>
                   <div className="relative mt-1 h-1.5 bg-navy-900 rounded-full overflow-hidden">
@@ -527,39 +552,46 @@ function MonthAnalysis({ comparison, lines, year, month, curYear, curMonth, goTo
             </ResponsiveContainer>
           )}
 
-          {/* Subcategorías */}
-          <p className="text-navy-400 text-xs mt-4 mb-2">¿Dónde se va? · subcategorías de {MONTHS[month - 1]}</p>
-          {!sel.subcategories || sel.subcategories.length === 0 ? (
-            <p className="text-navy-500 text-sm py-4 text-center">Sin subcategorías este mes</p>
-          ) : (
-            <div className="space-y-1.5">
-              {(() => {
-                // Para subcategorías sin presupuesto, la barra es su peso sobre el mayor gasto
-                const maxActual = Math.max(...sel.subcategories.map((x) => x.actual), 1);
-                return [...sel.subcategories].sort((a, b) => b.actual - a.actual).map((s) => {
-                  // Con presupuesto → consumo (actual/ppto); sin presupuesto → peso relativo
-                  const pct = s.budget > 0
-                    ? Math.min((s.actual / s.budget) * 100, 100)
-                    : (s.actual / maxActual) * 100;
-                  const col = s.budget > 0 ? (s.actual > s.budget ? "#ef4444" : "#22c55e") : "#64748b";
+          {/* Subcategorías (+ la parte sin subcategoría) */}
+          <p className="text-navy-400 text-xs mt-4 mb-2">¿Dónde se va? · desglose de {MONTHS[month - 1]}</p>
+          {(() => {
+            const subs = sel.subcategories || [];
+            const subActual = subs.reduce((a, s) => a + s.actual, 0);
+            const subBudget = subs.reduce((a, s) => a + s.budget, 0);
+            const noActual = Math.round((sel.actual - subActual) * 100) / 100;
+            const noBudget = Math.round((sel.budget - subBudget) * 100) / 100;
+            const rows = subs.map((s) => ({ ...s }));
+            if (Math.abs(noActual) > 0.5 || noBudget > 0.5) {
+              rows.push({ subcategory_id: "__nosub__", subcategory_label: "Sin subcategoría",
+                actual: noActual, budget: noBudget, nosub: true });
+            }
+            if (rows.length === 0) {
+              return <p className="text-navy-500 text-sm py-4 text-center">Sin movimientos este mes</p>;
+            }
+            const maxActual = Math.max(...rows.map((x) => x.actual), 1);
+            return (
+              <div className="space-y-1.5">
+                {rows.sort((a, b) => b.actual - a.actual).map((s) => {
+                  const pct = s.budget > 0 ? Math.min((s.actual / s.budget) * 100, 100) : (s.actual / maxActual) * 100;
+                  const col = s.budget > 0 ? (s.actual > s.budget ? "#ef4444" : "#22c55e") : "#eab308";
                   return (
                     <div key={s.subcategory_id} className="text-sm">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-navy-200 truncate">{s.subcategory_label}</span>
+                        <span className={`truncate ${s.nosub ? "text-navy-400 italic" : "text-navy-200"}`}>{s.subcategory_label}</span>
                         <span className="text-navy-400 text-xs whitespace-nowrap">
                           {fmt(s.actual)}{s.budget > 0 ? <span className="text-navy-600"> / {fmt(s.budget)}</span> : null}
                         </span>
                       </div>
                       <div className="mt-0.5 h-1.5 bg-navy-900 rounded-full overflow-hidden">
-                        <div className="h-full rounded-full" style={{ width: `${pct}%`, background: col }} />
+                        <div className="h-full rounded-full" style={{ width: `${pct}%`, background: s.nosub ? "#64748b" : col }} />
                       </div>
                     </div>
                   );
-                });
-              })()}
-            </div>
-          )}
-          <button onClick={() => goToTx({ type_id: "T02", category_id: sel.category_id, ...monthRange(month) })}
+                })}
+              </div>
+            );
+          })()}
+          <button onClick={() => goToTx({ type_id: sel.type_id, category_id: sel.category_id, ...monthRange(month) })}
             className="mt-4 text-xs text-champagne hover:text-gold-300">Ver movimientos del mes →</button>
         </div>
       )}
@@ -929,6 +961,10 @@ export default function Budgets() {
   const [view, setView] = useState("month"); // "month" | "summary" | "comparison" | "lines"
   const [comparison, setComparison] = useState(null);
   const [lines, setLines] = useState([]);
+  const [lineSort, setLineSort] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("vestra_lines_sort")) || { key: "fecha", dir: "asc" }; }
+    catch { return { key: "fecha", dir: "asc" }; }
+  });
   const [annual, setAnnual] = useState(null);
   const [catalogues, setCatalogues] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -980,6 +1016,66 @@ export default function Budgets() {
   const typeMap = Object.fromEntries((catalogues?.types || []).map((t) => [t.id, t]));
   const t = comparison?.totals;
 
+  // Orden de la tabla de Líneas (persistente)
+  const toggleLineSort = (key) => setLineSort((p) => {
+    const next = p.key === key ? { key, dir: p.dir === "asc" ? "desc" : "asc" } : { key, dir: "asc" };
+    localStorage.setItem("vestra_lines_sort", JSON.stringify(next));
+    return next;
+  });
+  const TYPE_ORD_V = { T01: 0, T04: 1, T06: 2, T02: 3, T05: 4 };
+  const dateKey = (b) => (b.year || 0) * 10000 + (b.month || 0) * 100 + (b.day || 0);
+  const lineKey = (b, key) => {
+    switch (key) {
+      case "tipo": return TYPE_ORD_V[b.type_id] ?? 9;
+      case "clase": return CLASS_SORT[b.class_id] ?? 9;
+      case "categoria": return (catMap[b.category_id]?.label || "~").toLowerCase();
+      case "subcategoria": return (subMap[b.subcategory_id]?.label || "~").toLowerCase();
+      case "importe": return b.amount;
+      default: return dateKey(b);
+    }
+  };
+  const sortedLines = [...lines].sort((a, b) => {
+    const va = lineKey(a, lineSort.key), vb = lineKey(b, lineSort.key);
+    let cmp = typeof va === "string" ? va.localeCompare(vb) : va - vb;
+    if (cmp === 0) cmp = dateKey(a) - dateKey(b);
+    return lineSort.dir === "asc" ? cmp : -cmp;
+  });
+
+  // Totales presupuestados por tipo (para las cards de la pestaña Líneas)
+  const TYPE_HEX = { T01: "#22c55e", T04: "#3b82f6", T06: "#2dd4bf", T02: "#a78bfa", T05: "#f59e0b" };
+  const lineTypeTotals = Object.entries(lines.reduce((m, l) => {
+    (m[l.type_id] ||= { total: 0, count: 0 });
+    m[l.type_id].total += Number(l.amount); m[l.type_id].count += 1;
+    return m;
+  }, {})).map(([type_id, v]) => ({ type_id, ...v, label: typeMap[type_id]?.label || type_id }))
+    .sort((a, b) => (TYPE_ORD_V[a.type_id] ?? 9) - (TYPE_ORD_V[b.type_id] ?? 9));
+
+  // Salidas agrupadas semánticamente: lo que ANCLAS (ahorro+inversión, sigue siendo tuyo)
+  // vs lo que GASTAS (fijo / variable / especial) y la Deuda. Colores consistentes.
+  const bucketOf = (l) => {
+    if (l.type_id === "T04" || l.type_id === "T06") return ["anclado", "Anclado (ahorro+inversión)", "#2dd4bf", 0];
+    if (l.type_id === "T02" && l.class_id === "C01") return ["fijo", "Gasto fijo", "#3b82f6", 1];
+    if (l.type_id === "T02" && l.class_id === "C02") return ["variable", "Gasto variable", "#f59e0b", 2];
+    if (l.type_id === "T02") return ["especial", "Gasto especial", "#a855f7", 3];
+    if (l.type_id === "T05") return ["deuda", "Deuda", "#fb923c", 4];
+    return ["otros", "Otros", "#94a3b8", 5];
+  };
+  const outLines = lines.filter((l) => l.type_id !== "T01");
+  const lineGrand = outLines.reduce((s, l) => s + Number(l.amount), 0);
+  const salidaBuckets = Object.values(outLines.reduce((m, l) => {
+    const [key, label, color, ord] = bucketOf(l);
+    (m[key] ||= { key, label, color, ord, total: 0, count: 0 });
+    m[key].total += Number(l.amount); m[key].count += 1; return m;
+  }, {})).map((b) => ({ ...b, pct: lineGrand ? (b.total / lineGrand) * 100 : 0 }))
+    .sort((a, b) => a.ord - b.ord);
+  const lineIncome = lineTypeTotals.find((tt) => tt.type_id === "T01")?.total || 0;
+  const lineOutflow = lineGrand;                       // salidas (no ingreso)
+  const lineMax = Math.max(lineIncome, lineOutflow, 1);
+  const lineMargin = lineIncome - lineOutflow;
+  const anclado = salidaBuckets.find((b) => b.key === "anclado")?.total || 0;
+  const gastoTotal = lineOutflow - anclado;            // lo que realmente se consume
+  const tasaAnclaje = lineIncome ? (anclado / lineIncome) * 100 : 0;
+
   return (
     <div>
       {/* Header + período */}
@@ -1005,15 +1101,16 @@ export default function Budgets() {
         </div>
       </div>
 
-      {/* Resumen de gastos */}
-      {t && (
+      {/* Resumen de salidas (presupuesto vs real). En "Análisis mes" lo cubren Balance+Ritmo;
+          en "Líneas" mostramos el presupuesto por tipo. */}
+      {t && (view === "comparison" || view === "summary") && (
         <div className="grid grid-cols-3 gap-4 mb-6">
           <div className="bg-navy-800 border border-navy-700 rounded-xl p-4">
-            <p className="text-navy-400 text-xs">Presupuesto gastos</p>
+            <p className="text-navy-400 text-xs">Presupuesto salidas</p>
             <p className="text-xl font-bold text-white mt-1">{fmt(t.budget_expenses)}</p>
           </div>
           <div className="bg-navy-800 border border-navy-700 rounded-xl p-4">
-            <p className="text-navy-400 text-xs">Gastado real</p>
+            <p className="text-navy-400 text-xs">Salidas reales</p>
             <p className="text-xl font-bold text-white mt-1">{fmt(t.actual_expenses)}</p>
           </div>
           <div className="bg-navy-800 border border-navy-700 rounded-xl p-4">
@@ -1021,6 +1118,75 @@ export default function Budgets() {
             <p className={`text-xl font-bold mt-1 ${t.remaining_expenses >= 0 ? "text-green-400" : "text-red-400"}`}>
               {fmt(t.remaining_expenses)}
             </p>
+          </div>
+        </div>
+      )}
+
+      {/* Líneas: presupuesto por tipo */}
+      {view === "lines" && lineTypeTotals.length > 0 && (
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mb-4">
+          {lineTypeTotals.map((tt) => (
+            <div key={tt.type_id} className="bg-navy-800 border border-navy-700 rounded-xl p-4">
+              <p className="text-navy-400 text-xs flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-sm" style={{ background: TYPE_HEX[tt.type_id] || "#888" }} />
+                {tt.label}
+              </p>
+              <p className="text-xl font-bold text-white mt-1">{fmt(tt.total)}</p>
+              <p className="text-navy-500 text-xs mt-0.5">{tt.count} línea{tt.count !== 1 ? "s" : ""}</p>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Líneas: Ingresos vs Salidas (a la misma escala), salidas apiladas por clase */}
+      {view === "lines" && (lineIncome > 0 || lineOutflow > 0) && (
+        <div className="bg-navy-800 border border-navy-700 rounded-xl p-5 mb-6">
+          <div className="flex items-center justify-between mb-1">
+            <p className="text-navy-300 text-sm font-medium">Ingresos vs salidas (presupuesto)</p>
+            <span className={`text-xs font-semibold ${lineMargin >= 0 ? "text-green-400" : "text-red-400"}`}>
+              {lineMargin >= 0 ? "Margen +" : "Déficit "}{fmt(Math.abs(lineMargin))}
+            </span>
+          </div>
+          <p className="text-navy-500 text-xs mb-3">
+            anclas <span className="text-teal-300 font-medium">{fmt(anclado)}</span>
+            {lineIncome > 0 && <> ({Math.round(tasaAnclaje)}% de ingresos)</>}
+            {" · "}gastas <span className="text-navy-200 font-medium">{fmt(gastoTotal)}</span>
+          </p>
+
+          {/* Ingresos */}
+          <div className="flex justify-between text-xs mb-1">
+            <span className="text-navy-300">Ingresos</span>
+            <span className="text-green-400 font-medium">{fmt(lineIncome)}</span>
+          </div>
+          <div className="h-3.5 bg-navy-900 rounded-full overflow-hidden mb-3">
+            <div className="h-full bg-green-500 rounded-full" style={{ width: `${(lineIncome / lineMax) * 100}%` }} />
+          </div>
+
+          {/* Salidas (anclado vs gasto fijo/variable) */}
+          <div className="flex justify-between text-xs mb-1">
+            <span className="text-navy-300">Salidas</span>
+            <span className="text-white font-medium">{fmt(lineOutflow)}</span>
+          </div>
+          <div className="h-3.5 bg-navy-900 rounded-full overflow-hidden">
+            <div className="h-full flex" style={{ width: `${(lineOutflow / lineMax) * 100}%` }}>
+              {salidaBuckets.map((b) => (
+                <div key={b.key} className="h-full"
+                  style={{ flexGrow: b.total, flexBasis: 0, background: b.color }}
+                  title={`${b.label}: ${fmt(b.total)} (${Math.round(b.pct)}%)`} />
+              ))}
+            </div>
+          </div>
+
+          {/* Leyenda (% sobre salidas) */}
+          <div className="flex flex-wrap gap-x-5 gap-y-1.5 mt-3 text-xs">
+            {salidaBuckets.map((b) => (
+              <div key={b.key} className="flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-sm" style={{ background: b.color }} />
+                <span className="text-navy-200">{b.label}</span>
+                <span className="text-white font-medium">{fmt(b.total)}</span>
+                <span className="text-navy-500">· {Math.round(b.pct)}%</span>
+              </div>
+            ))}
           </div>
         </div>
       )}
@@ -1144,28 +1310,22 @@ export default function Budgets() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-navy-700 text-navy-400 text-xs uppercase tracking-wide">
-                  <th className="text-left px-4 py-3">Fecha</th>
-                  <th className="text-left px-4 py-3">Tipo</th>
-                  <th className="text-left px-4 py-3">Clase</th>
-                  <th className="text-left px-4 py-3">Categoría</th>
-                  <th className="text-left px-4 py-3 hidden md:table-cell">Subcategoría</th>
-                  <th className="text-right px-4 py-3">Importe</th>
+                  {[["Fecha", "fecha", "left", ""], ["Tipo", "tipo", "left", ""], ["Clase", "clase", "left", ""],
+                    ["Categoría", "categoria", "left", ""], ["Subcategoría", "subcategoria", "left", "hidden md:table-cell"],
+                    ["Importe", "importe", "right", ""]].map(([label, key, align, cls]) => (
+                    <th key={key} className={`px-4 py-3 ${align === "right" ? "text-right" : "text-left"} ${cls}`}>
+                      <button onClick={() => toggleLineSort(key)}
+                        className={`inline-flex items-center gap-1 hover:text-white transition ${lineSort.key === key ? "text-white" : ""}`}>
+                        {label}
+                        <span className="text-champagne text-[9px]">{lineSort.key === key ? (lineSort.dir === "asc" ? "▲" : "▼") : ""}</span>
+                      </button>
+                    </th>
+                  ))}
                   <th className="text-right px-4 py-3">Acciones</th>
                 </tr>
               </thead>
               <tbody>
-                {[...lines].sort((a, b) => {
-                  const TO = { T01: 0, T02: 1, T04: 2, T05: 3, T06: 4 };
-                  const ta = TO[a.type_id] ?? 9, tb = TO[b.type_id] ?? 9;
-                  if (ta !== tb) return ta - tb;
-                  const cla = CLASS_SORT[a.class_id] ?? 9, clb = CLASS_SORT[b.class_id] ?? 9;
-                  if (cla !== clb) return cla - clb;
-                  const ca = catMap[a.category_id]?.label || "", cb = catMap[b.category_id]?.label || "";
-                  if (ca !== cb) return ca.localeCompare(cb);
-                  const sa = subMap[a.subcategory_id]?.label || "", sb = subMap[b.subcategory_id]?.label || "";
-                  if (sa !== sb) return sa.localeCompare(sb);
-                  return (a.month || 0) - (b.month || 0);
-                }).map((b, i) => (
+                {sortedLines.map((b, i) => (
                   <tr key={b.id} className={`border-b border-navy-700/50 hover:bg-navy-700/20 ${i % 2 ? "bg-navy-900/20" : ""}`}>
                     <td className="px-4 py-2.5 text-navy-300">
                       {b.month ? `${String(b.day || 1).padStart(2, "0")} ${MONTHS[b.month - 1]}` : "Anual"}

@@ -56,7 +56,13 @@ export default function Transactions() {
   const catMap = Object.fromEntries((catalogues?.categories || []).map((c) => [c.id, c]));
   const typeMap = Object.fromEntries((catalogues?.types || []).map((t) => [t.id, t]));
   const subcatMap = Object.fromEntries((catalogues?.subcategories || []).map((s) => [s.id, s]));
+  const classMap = Object.fromEntries((catalogues?.classes || []).map((c) => [c.id, c.label]));
   const accMap = Object.fromEntries(accounts.map((a) => [a.id, a]));
+
+  const CLASS_CLS = {
+    C01: "text-blue-300 bg-blue-500/15", C02: "text-amber-300 bg-amber-500/15",
+    C03: "text-purple-300 bg-purple-500/15", C04: "text-red-300 bg-red-500/15",
+  };
 
   const selectCls =
     "bg-navy-900 border border-navy-600 text-white rounded-lg px-3 py-2 text-sm " +
@@ -68,6 +74,9 @@ export default function Transactions() {
         <h1 className="text-2xl font-semibold">Transacciones</h1>
         <p className="text-navy-400 text-sm mt-0.5">
           {data.total} movimiento{data.total !== 1 ? "s" : ""} categorizados
+          {data.sum != null && (
+            <> · Total <span className={`font-semibold ${data.sum >= 0 ? "text-green-400" : "text-red-400"}`}>{fmt(data.sum)}</span></>
+          )}
         </p>
       </div>
 
@@ -136,8 +145,9 @@ export default function Transactions() {
                   <th className="text-left px-4 py-3">Fecha</th>
                   <th className="text-left px-4 py-3">Descripción</th>
                   <th className="text-left px-4 py-3 hidden lg:table-cell">Cuenta</th>
+                  <th className="text-left px-4 py-3 hidden lg:table-cell">Clase</th>
+                  <th className="text-left px-4 py-3 hidden lg:table-cell">Tipo</th>
                   <th className="text-left px-4 py-3 hidden md:table-cell">Categoría</th>
-                  <th className="text-left px-4 py-3 hidden md:table-cell">Tipo</th>
                   <th className="text-right px-4 py-3">Importe</th>
                 </tr>
               </thead>
@@ -152,13 +162,26 @@ export default function Transactions() {
                       className={`border-b border-navy-700/50 hover:bg-navy-700/30 transition ${i % 2 === 0 ? "" : "bg-navy-900/30"}`}>
                       <td className="px-4 py-3 text-navy-400 whitespace-nowrap">{tx.op_date}</td>
                       <td className="px-4 py-3">
-                        <p className="text-white line-clamp-1">{tx.company || tx.description}</p>
+                        <p className="text-white line-clamp-1">
+                          {tx.parent_id && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-300 mr-1.5 align-middle">⤷ Split</span>
+                          )}
+                          {tx.company || tx.description}
+                        </p>
                         {tx.company && (
                           <p className="text-navy-500 text-xs line-clamp-1">{tx.description}</p>
                         )}
                       </td>
                       <td className="px-4 py-3 text-navy-400 hidden lg:table-cell">
                         {acc?.name || "—"}
+                      </td>
+                      <td className="px-4 py-3 hidden lg:table-cell">
+                        {tx.class_id
+                          ? <span className={`text-[10px] px-1.5 py-0.5 rounded ${CLASS_CLS[tx.class_id] || "text-navy-300 bg-navy-700"}`}>{classMap[tx.class_id] || tx.class_id}</span>
+                          : <span className="text-navy-600 text-xs">—</span>}
+                      </td>
+                      <td className="px-4 py-3 text-navy-400 text-xs hidden lg:table-cell">
+                        {type?.label || "—"}
                       </td>
                       <td className="px-4 py-3 hidden md:table-cell">
                         {cat ? (
@@ -172,9 +195,6 @@ export default function Transactions() {
                             )}
                           </div>
                         ) : "—"}
-                      </td>
-                      <td className="px-4 py-3 text-navy-400 text-xs hidden md:table-cell">
-                        {type?.label || "—"}
                       </td>
                       <td className={`px-4 py-3 text-right font-semibold whitespace-nowrap
                         ${tx.amount >= 0 ? "text-green-400" : "text-red-400"}`}>

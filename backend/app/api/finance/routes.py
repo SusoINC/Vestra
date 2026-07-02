@@ -105,6 +105,7 @@ def list_transactions():
     result = finance_service.list_transactions(user.id, filters)
     return ok(result["items"], meta={
         "total": result["total"],
+        "sum": result["sum"],
         "page": result["page"],
         "per_page": result["per_page"],
         "pages": result["pages"],

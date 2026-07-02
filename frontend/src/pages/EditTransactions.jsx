@@ -177,27 +177,47 @@ function EditModal({ tx, catalogues, onClose, onSaved }) {
 }
 
 // ── Split children row ────────────────────────────────────────────────────────
+const CLASS_CHIP = {
+  C01: "text-blue-300 bg-blue-500/15", C02: "text-amber-300 bg-amber-500/15",
+  C03: "text-purple-300 bg-purple-500/15", C04: "text-red-300 bg-red-500/15",
+};
 function SplitChildren({ splits, catalogues, onEdit }) {
   const catMap = Object.fromEntries(catalogues.categories.map((c) => [c.id, c]));
+  const typeMap = Object.fromEntries((catalogues.types || []).map((t) => [t.id, t]));
+  const subMap = Object.fromEntries((catalogues.subcategories || []).map((s) => [s.id, s]));
+  const classMap = Object.fromEntries((catalogues.classes || []).map((c) => [c.id, c.label]));
   return (
     <div className="bg-navy-950/60 border-l-2 border-blue-600 ml-8 mr-2 rounded-r-lg overflow-hidden mb-1">
       {splits.map((s, i) => {
         const cat = catMap[s.category_id];
+        const type = typeMap[s.type_id];
+        const sub = subMap[s.subcategory_id];
         return (
           <div key={s.id} className="flex items-center gap-3 px-4 py-2 text-sm border-b border-navy-800/50 last:border-0">
-            <span className="text-navy-500 text-xs w-4">{i + 1}</span>
-            <span className="text-navy-400 flex-1">{s.company || s.description || "—"}</span>
-            {cat && (
-              <span className="text-xs px-2 py-0.5 rounded-full"
-                style={{ backgroundColor: `${cat.color}20`, color: cat.color }}>
-                {cat.icon} {cat.label}
-              </span>
-            )}
-            <span className={`font-medium w-20 text-right ${s.amount >= 0 ? "text-green-400" : "text-red-400"}`}>
+            <span className="text-navy-500 text-xs w-4 shrink-0">{i + 1}</span>
+            <div className="flex-1 min-w-0">
+              <p className="text-navy-300 truncate">{s.company || s.description || "—"}</p>
+              <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                {s.class_id && (
+                  <span className={`text-[10px] px-1.5 rounded ${CLASS_CHIP[s.class_id] || "text-navy-300 bg-navy-700"}`}>
+                    {classMap[s.class_id] || s.class_id}
+                  </span>
+                )}
+                {type && <span className="text-navy-500 text-[10px] uppercase tracking-wide">{type.label}</span>}
+                {cat && (
+                  <span className="text-xs px-2 py-0.5 rounded-full"
+                    style={{ backgroundColor: `${cat.color}20`, color: cat.color }}>
+                    {cat.icon} {cat.label}
+                  </span>
+                )}
+                {sub && <span className="text-navy-400 text-xs">› {sub.label}</span>}
+              </div>
+            </div>
+            <span className={`font-medium w-20 text-right shrink-0 ${s.amount >= 0 ? "text-green-400" : "text-red-400"}`}>
               {fmt(s.amount)}
             </span>
             <button onClick={() => onEdit(s)}
-              className="text-xs text-navy-400 hover:text-white border border-navy-700 rounded px-2 py-0.5 transition">
+              className="text-xs text-navy-400 hover:text-white border border-navy-700 rounded px-2 py-0.5 transition shrink-0">
               Editar
             </button>
           </div>
@@ -235,6 +255,7 @@ export default function EditTransactions() {
   const catMap = Object.fromEntries((catalogues?.categories || []).map((c) => [c.id, c]));
   const typeMap = Object.fromEntries((catalogues?.types    || []).map((t) => [t.id, t]));
   const subcatMap = Object.fromEntries((catalogues?.subcategories || []).map((s) => [s.id, s]));
+  const classMap = Object.fromEntries((catalogues?.classes || []).map((c) => [c.id, c.label]));
 
   // Refresca el badge "Por categorizar" del menú tras cualquier cambio
   const refreshBadge = useCallback(() => {
@@ -395,8 +416,10 @@ export default function EditTransactions() {
                   <th className="w-8 px-2 py-3"></th>
                   <th className="text-left px-3 py-3">Fecha</th>
                   <th className="text-left px-3 py-3">Descripción / Empresa</th>
-                  <th className="text-left px-3 py-3 hidden md:table-cell">Categoría</th>
+                  <th className="text-left px-3 py-3 hidden lg:table-cell">Clase</th>
                   <th className="text-left px-3 py-3 hidden lg:table-cell">Tipo</th>
+                  <th className="text-left px-3 py-3 hidden md:table-cell">Categoría</th>
+                  <th className="text-left px-3 py-3 hidden xl:table-cell">Subcategoría</th>
                   <th className="text-center px-3 py-3">Estado</th>
                   <th className="text-right px-3 py-3">Importe</th>
                   <th className="text-right px-3 py-3">Acciones</th>
@@ -439,22 +462,27 @@ export default function EditTransactions() {
                           )}
                         </td>
 
-                        <td className="px-3 py-3 hidden md:table-cell">
-                          {cat ? (
-                            <div className="flex flex-col gap-0.5 items-start">
-                              <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full"
-                                style={{ backgroundColor: `${cat.color}20`, color: cat.color }}>
-                                {cat.icon} {cat.label}
-                              </span>
-                              {subcat && (
-                                <span className="text-navy-400 text-xs pl-1">› {subcat.label}</span>
-                              )}
-                            </div>
-                          ) : "—"}
+                        <td className="px-3 py-3 hidden lg:table-cell">
+                          {tx.class_id
+                            ? <span className={`text-[10px] px-1.5 py-0.5 rounded ${CLASS_CHIP[tx.class_id] || "text-navy-300 bg-navy-700"}`}>{classMap[tx.class_id] || tx.class_id}</span>
+                            : <span className="text-navy-600 text-xs">—</span>}
                         </td>
 
                         <td className="px-3 py-3 text-navy-500 text-xs hidden lg:table-cell">
                           {type?.label || "—"}
+                        </td>
+
+                        <td className="px-3 py-3 hidden md:table-cell">
+                          {cat ? (
+                            <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full"
+                              style={{ backgroundColor: `${cat.color}20`, color: cat.color }}>
+                              {cat.icon} {cat.label}
+                            </span>
+                          ) : "—"}
+                        </td>
+
+                        <td className="px-3 py-3 text-navy-400 text-xs hidden xl:table-cell">
+                          {subcat ? subcat.label : "—"}
                         </td>
 
                         <td className="px-3 py-3 text-center">
@@ -492,7 +520,7 @@ export default function EditTransactions() {
                       {/* Split children (expandable) */}
                       {tx.is_split && isOpen && tx.splits && (
                         <tr key={`${tx.id}-splits`}>
-                          <td colSpan={8} className="px-2 py-1">
+                          <td colSpan={10} className="px-2 py-1">
                             <SplitChildren
                               splits={tx.splits}
                               catalogues={catalogues}

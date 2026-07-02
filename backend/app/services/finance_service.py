@@ -59,7 +59,8 @@ def get_catalogues(user_id: str) -> dict:
         "categories": [
             {"id": c.id, "label": c.label, "class_id": c.class_id,
              "icon": c.icon, "color": c.color}
-            for c in categories
+            # Orden alfabético por etiqueta (el emoji va en 'icon' aparte, no estorba)
+            for c in sorted(categories, key=lambda c: c.label.lower())
         ],
         "subcategories": [
             {"id": s.id, "category_id": s.category_id, "label": s.label}
@@ -214,8 +215,10 @@ def list_transactions(user_id: str, filters: dict) -> dict:
     if filters.get("date_to"):
         q = q.where(Transaction.op_date <= filters["date_to"])
 
-    total = db.session.execute(
-        select(func.count()).select_from(q.subquery())
+    sub = q.subquery()
+    total = db.session.execute(select(func.count()).select_from(sub)).scalar()
+    total_amount = db.session.execute(
+        select(func.coalesce(func.sum(sub.c.amount), 0))
     ).scalar()
 
     page = int(filters.get("page", 1))
@@ -230,6 +233,7 @@ def list_transactions(user_id: str, filters: dict) -> dict:
     return {
         "items": [tx_to_dict(t) for t in items],
         "total": total,
+        "sum": round(float(total_amount or 0), 2),
         "page": page,
         "per_page": per_page,
         "pages": (total + per_page - 1) // per_page,
@@ -464,15 +468,20 @@ def split_transaction(tx: Transaction, splits: list[dict]) -> list[Transaction]:
     splits = [{"amount": x, "type_id": ..., "class_id": ..., "category_id": ...,
                "company": ..., "comment": ...}, ...]
     """
-    total = sum(Decimal(str(s["amount"])) for s in splits)
+    # El front envía magnitudes (positivas); comparamos con el valor absoluto del padre.
+    total = sum(abs(Decimal(str(s["amount"]))) for s in splits)
     if abs(total - abs(tx.amount)) > Decimal("0.01"):
         raise ValueError("SPLIT_AMOUNTS_MISMATCH")
+
+    # Los hijos heredan el SIGNO del padre: gasto (padre −) → hijos −; ingreso (padre +) → hijos +.
+    sign = Decimal("-1") if tx.amount < 0 else Decimal("1")
 
     tx.is_split = True
     tx.category_id = None
 
     children = []
     for s in splits:
+        amt = sign * abs(Decimal(str(s["amount"])))
         child = Transaction(
             id=str(uuid.uuid4()),
             user_id=tx.user_id,
@@ -483,8 +492,8 @@ def split_transaction(tx: Transaction, splits: list[dict]) -> list[Transaction]:
             category_id=s["category_id"],
             source=tx.source,
             op_date=tx.op_date,
-            amount=Decimal(str(s["amount"])),
-            split_amount=Decimal(str(s["amount"])),
+            amount=amt,
+            split_amount=amt,
             company=s.get("company", tx.company),
             description=s.get("description", tx.description),
             comment=s.get("comment"),
