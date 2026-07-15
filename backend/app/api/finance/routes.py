@@ -334,4 +334,5 @@ def budget_category_timeline():
     if not (cat and year and month):
         return error("MISSING_FIELDS", "category_id, year y month son obligatorios")
     return ok(budget_service.category_timeline(
-        user.id, cat, year, month, request.args.get("type_id")))
+        user.id, cat, year, month,
+        request.args.get("type_id"), request.args.get("class_id")))

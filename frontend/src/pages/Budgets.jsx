@@ -228,6 +228,7 @@ function MonthAnalysis({ comparison, lines, year, month, curYear, curMonth, goTo
   const [timeline, setTimeline] = useState(null);
   const [loadingTl, setLoadingTl] = useState(false);
   const [showUpcoming, setShowUpcoming] = useState(false);
+  const [showOver, setShowOver] = useState(false);
   const curLabel = `${MONTHS[month - 1]} ${String(year).slice(2)}`;
 
   const t = comparison?.totals;
@@ -240,7 +241,6 @@ function MonthAnalysis({ comparison, lines, year, month, curYear, curMonth, goTo
   const daysInMonth = new Date(year, month, 0).getDate();
   const day = isCurrent ? new Date().getDate() : daysInMonth;
   const elapsedFrac = day / daysInMonth;
-  const projection = isCurrent && day > 0 ? actual / elapsedFrac : actual;
 
   const OUT = ["T04", "T06", "T02", "T05"];   // salidas: inversión, ahorro, gasto, deuda
   // Colores identidad por tipo (rojo reservado para "atención", no para el gasto)
@@ -307,6 +307,19 @@ function MonthAnalysis({ comparison, lines, year, month, curYear, curMonth, goTo
   const upcoming = allCats.filter((c) => c.budget > 0 && c.remaining > 0.5)
     .sort((a, b) => byTypeClass(a, b) || (b.remaining - a.remaining));
   const totalUpcoming = upcoming.reduce((s, c) => s + c.remaining, 0);
+  // Estimación de cierre = lo ya gastado + lo que aún queda presupuestado por gastar.
+  // (Nada de extrapolar linealmente: si acabas usando tu presupuesto, terminarás aquí.)
+  const estimadoFin = actual + totalUpcoming;
+  const overFin = estimadoFin - budget;   // >0 → acabarás por encima del presupuesto
+  // Descomposición de ese exceso: categorías pasadas de ppto (actual−ppto) + gasto sin ppto.
+  const overItems = allCats
+    .filter((c) => (c.budget > 0 && c.actual > c.budget + 0.5) || (!(c.budget > 0) && c.actual > 0.5))
+    .map((c) => ({ ...c, over: c.budget > 0 ? c.actual - c.budget : c.actual, nobudget: !(c.budget > 0) }))
+    .sort((a, b) => b.over - a.over);
+  // Margen: ¿el salario cubre donde vas a acabar? Ingreso presupuestado (o recibido) − estimado fin.
+  const incomeRef = (typeTot.T01?.budget || 0) > 0 ? typeTot.T01.budget : income;
+  const margen = incomeRef - estimadoFin;
+  const showMargen = incomeRef > 0;
 
   // Esperado a día de hoy por tipo (para el estado de los agregados)
   const typeExpected = {};
@@ -317,7 +330,7 @@ function MonthAnalysis({ comparison, lines, year, month, curYear, curMonth, goTo
   useEffect(() => {
     if (!sel) { setTimeline(null); return; }
     setLoadingTl(true);
-    financeApi.getCategoryTimeline({ category_id: sel.category_id, year, month, type_id: sel.type_id })
+    financeApi.getCategoryTimeline({ category_id: sel.category_id, year, month, type_id: sel.type_id, class_id: sel.class_id })
       .then((r) => setTimeline(r.data.data)).finally(() => setLoadingTl(false));
   }, [sel, year, month]);
 
@@ -390,26 +403,82 @@ function MonthAnalysis({ comparison, lines, year, month, curYear, curMonth, goTo
           )}
         </div>
         <div className="flex items-center justify-between mt-1.5 text-xs text-navy-500">
-          <span>Salidas <span className="text-white font-medium">{fmt(actual)}</span> de {fmt(budget)} de ppto</span>
-          {isCurrent && <span className="text-champagne">▲ esperado hoy ({Math.round(markerPct)}%)</span>}
+          <span>Llevas <span className="text-white font-medium">{fmt(actual)}</span> de {fmt(budget)} de ppto</span>
+          {isCurrent && <span className="text-champagne">▲ para hoy tocaría {fmt(expectedTotal)}</span>}
         </div>
 
-        <div className="grid grid-cols-3 gap-3 mt-4">
+        {/* Frase en lenguaje llano: ¿voy por delante o por detrás del ritmo previsto? */}
+        {isCurrent && budget > 0 && (
+          <p className={`text-xs mt-2 ${statusColor}`}>
+            {actual > expectedTotal
+              ? `Vas ${fmt(actual - expectedTotal)} por encima del ritmo previsto para hoy`
+              : `Vas ${fmt(expectedTotal - actual)} por debajo del ritmo previsto para hoy`}
+          </p>
+        )}
+
+        {/* Gastado + Por venir = Estimado fin (ecuación) · Margen = ¿lo cubre el salario? */}
+        <div className={`grid ${showMargen ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3"} gap-3 mt-4 text-center`}>
           <div>
-            <p className="text-navy-500 text-xs">Disponible</p>
-            <p className={`font-bold ${remaining >= 0 ? "text-green-400" : "text-red-400"}`}>{fmt(remaining)}</p>
+            <p className="text-navy-500 text-xs">Gastado</p>
+            <p className={`font-bold ${catTextCls({ budget, actual, expected: expectedTotal })}`}>{fmt(actual)}</p>
+            <p className="text-navy-600 text-[10px] mt-0.5">{budget > 0 ? `${Math.round(spentPct)}% del ppto` : "sin ppto"}</p>
           </div>
-          <button onClick={() => setShowUpcoming((s) => !s)} className="text-left">
-            <p className="text-navy-500 text-xs flex items-center gap-1">Por venir <span className="text-[9px]">{showUpcoming ? "▲" : "▼"}</span></p>
+          <button onClick={() => setShowUpcoming((s) => !s)} className="border-x border-navy-700">
+            <p className="text-navy-500 text-xs flex items-center justify-center gap-1">＋ Por venir <span className="text-[9px]">{showUpcoming ? "▲" : "▼"}</span></p>
             <p className="text-navy-200 font-bold">{fmt(totalUpcoming)}</p>
+            <p className="text-navy-600 text-[10px] mt-0.5">ppto sin gastar</p>
           </button>
-          <div>
-            <p className="text-navy-500 text-xs">{isCurrent ? "Proyección fin" : `Día ${day}/${daysInMonth}`}</p>
-            <p className={`font-bold ${isCurrent ? (projection > budget ? "text-red-400" : "text-green-400") : "text-navy-200"}`}>
-              {isCurrent ? fmt(projection) : `${Math.round(spentPct)}%`}
-            </p>
-          </div>
+          {isCurrent && overFin > 0.5 ? (
+            <button onClick={() => setShowOver((s) => !s)}>
+              <p className="text-navy-500 text-xs flex items-center justify-center gap-1">＝ Estimado fin <span className="text-[9px]">{showOver ? "▲" : "▼"}</span></p>
+              <p className="font-bold text-red-400">{fmt(estimadoFin)}</p>
+              <p className="text-red-400/80 text-[10px] mt-0.5">+{fmt(overFin)} sobre ppto</p>
+            </button>
+          ) : (
+            <div>
+              <p className="text-navy-500 text-xs">{isCurrent ? "＝ Estimado fin" : `Día ${day}/${daysInMonth}`}</p>
+              <p className={`font-bold ${isCurrent ? "text-green-400" : "text-navy-200"}`}>
+                {isCurrent ? fmt(estimadoFin) : `${Math.round(spentPct)}%`}
+              </p>
+              <p className="text-navy-600 text-[10px] mt-0.5">{isCurrent ? "dentro de ppto" : "del ppto"}</p>
+            </div>
+          )}
+          {showMargen && (
+            <div className="sm:border-l sm:border-navy-700">
+              <p className="text-navy-500 text-xs">Margen</p>
+              <p className={`font-bold ${margen >= 0 ? "text-green-400" : "text-red-400"}`}>
+                {margen >= 0 ? "+" : ""}{fmt(margen)}
+              </p>
+              <p className={`text-[10px] mt-0.5 ${margen >= 0 ? "text-navy-600" : "text-red-400/80"}`}>
+                {margen >= 0 ? "lo cubre el salario" : "supera tu salario"}
+              </p>
+            </div>
+          )}
         </div>
+
+        {/* Detalle del exceso: en qué te has pasado (o gasto sin ppto) */}
+        {isCurrent && showOver && overFin > 0.5 && (
+          <div className="mt-4 pt-3 border-t border-navy-700">
+            <p className="text-navy-500 text-xs mb-2">Por qué acabarás por encima del presupuesto:</p>
+            <div className="space-y-0.5">
+              {overItems.map((c) => (
+                <button key={`${c.type_id}-${c.category_id}`}
+                  onClick={() => goToTx({ type_id: c.type_id, category_id: c.category_id, ...monthRange(month) })}
+                  className="w-full flex items-center justify-between px-2 py-1 rounded hover:bg-navy-700/30">
+                  <span className="text-navy-200 text-sm truncate">
+                    {c.category_icon} {c.category_label}
+                    {c.nobudget
+                      ? <span className="text-amber-500/70 text-xs"> · sin ppto</span>
+                      : <span className="text-navy-500 text-xs"> · {fmt(c.actual)}/{fmt(c.budget)}</span>}
+                  </span>
+                  <span className={`text-xs font-medium whitespace-nowrap ${c.nobudget ? "text-amber-400" : "text-red-400"}`}>
+                    +{fmt(c.over)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Detalle de "Por venir" */}
         {showUpcoming && (
@@ -1135,6 +1204,21 @@ export default function Budgets() {
               <p className="text-navy-500 text-xs mt-0.5">{tt.count} línea{tt.count !== 1 ? "s" : ""}</p>
             </div>
           ))}
+          {/* Sobrante = ingresos − todo lo alocado (ahorro potencial / gasto variable que te puedes permitir) */}
+          {lineIncome > 0 && (
+            <div className="bg-navy-800 border border-champagne/40 rounded-xl p-4">
+              <p className="text-navy-400 text-xs flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-sm bg-champagne" />
+                Margen
+              </p>
+              <p className={`text-xl font-bold mt-1 ${lineMargin >= 0 ? "text-green-400" : "text-red-400"}`}>
+                {lineMargin >= 0 ? "+" : ""}{fmt(lineMargin)}
+              </p>
+              <p className="text-navy-500 text-xs mt-0.5">
+                {lineMargin >= 0 ? "ahorro potencial" : "déficit"} · {Math.round((lineMargin / lineIncome) * 100)}%
+              </p>
+            </div>
+          )}
         </div>
       )}
 

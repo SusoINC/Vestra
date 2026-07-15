@@ -525,9 +525,12 @@ _MES_ABBR = ["Ene", "Feb", "Mar", "Abr", "May", "Jun",
 
 
 def category_timeline(user_id: str, category_id: str, year: int, month: int,
-                      type_id: str | None = None, back: int = 6, fwd: int = 3) -> list[dict]:
+                      type_id: str | None = None, class_id: str | None = None,
+                      back: int = 6, fwd: int = 3) -> list[dict]:
     """Presupuesto vs real de una categoría (del tipo dado, por defecto gasto T02)
-    en una ventana de meses [month-back .. month+fwd], cruzando años si hace falta."""
+    en una ventana de meses [month-back .. month+fwd], cruzando años si hace falta.
+    Si se pasa class_id, filtra también por clase (una misma categoría puede existir
+    en Fijo y en Variable — sin este filtro se sumarían ambas)."""
     type_id = type_id or "T02"
     months = []
     for off in range(-back, fwd + 1):
@@ -539,7 +542,10 @@ def category_timeline(user_id: str, category_id: str, year: int, month: int,
     bq = select(Budget.year, Budget.month, func.sum(Budget.amount)).where(
         Budget.user_id == user_id, Budget.category_id == category_id,
         Budget.type_id == type_id, Budget.month != None, Budget.year.in_(years),
-    ).group_by(Budget.year, Budget.month)
+    )
+    if class_id:
+        bq = bq.where(Budget.class_id == class_id)
+    bq = bq.group_by(Budget.year, Budget.month)
     bud = {(int(r[0]), int(r[1])): float(r[2] or 0) for r in db.session.execute(bq)}
 
     aq = select(
@@ -549,7 +555,10 @@ def category_timeline(user_id: str, category_id: str, year: int, month: int,
         Transaction.user_id == user_id, Transaction.is_split == False,
         Transaction.category_id == category_id, Transaction.type_id == type_id,
         extract("year", Transaction.op_date).in_(years),
-    ).group_by(extract("year", Transaction.op_date), extract("month", Transaction.op_date))
+    )
+    if class_id:
+        aq = aq.where(Transaction.class_id == class_id)
+    aq = aq.group_by(extract("year", Transaction.op_date), extract("month", Transaction.op_date))
     act = {}
     for yy, mm, total in db.session.execute(aq):
         act[(int(yy), int(mm))] = act.get((int(yy), int(mm)), 0.0) + report_value(type_id, float(total or 0))
