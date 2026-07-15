@@ -43,6 +43,13 @@ def portfolio_timeseries():
     ))
 
 
+@bp.get("/projection")
+@jwt_required()
+def projection():
+    user = get_current_user()
+    return ok(svc.projection(user.id, request.args.get("wallet_id")))
+
+
 @bp.get("/wallets/summary")
 @jwt_required()
 def wallets_summary():

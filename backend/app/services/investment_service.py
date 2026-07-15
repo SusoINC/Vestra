@@ -299,6 +299,98 @@ def portfolio_timeseries(user_id: str, wallet_id: str | None = None,
     return points
 
 
+def _xirr(cashflows: list[tuple], lo: float = -0.9999, hi: float = 10.0) -> float | None:
+    """TIR anualizada (money-weighted) por bisección. cashflows = [(date, importe)].
+    Convención: dinero que SALE (compra) negativo, dinero que ENTRA (venta, valor
+    final) positivo. Devuelve la tasa anual, o None si no hay cambio de signo."""
+    cfs = [(d, a) for d, a in cashflows if a]
+    if len(cfs) < 2:
+        return None
+    t0 = min(d for d, _ in cfs)
+
+    def npv(r: float) -> float:
+        return sum(a / (1.0 + r) ** ((d - t0).days / 365.0) for d, a in cfs)
+
+    flo, fhi = npv(lo), npv(hi)
+    if flo == 0:
+        return lo
+    if fhi == 0:
+        return hi
+    if flo * fhi > 0:       # sin cambio de signo → no hay raíz en el rango
+        return None
+    for _ in range(200):
+        mid = (lo + hi) / 2.0
+        fm = npv(mid)
+        if abs(fm) < 1e-6:
+            return mid
+        if flo * fm < 0:
+            hi = mid
+        else:
+            lo, flo = mid, fm
+    return (lo + hi) / 2.0
+
+
+def projection(user_id: str, wallet_id: str | None = None) -> dict:
+    """Entradas para el simulador de proyección de la cartera:
+      - current_value / current_cost: punto de partida (valor y coste actuales).
+      - avg_monthly_contribution: total comprado / meses entre la 1ª y la última
+        compra (incluye los meses en que no se invirtió → media real mensual).
+      - avg_annual_return_pct: rendimiento medio anual = **TIR (money-weighted)**
+        sobre los flujos de caja reales — lo que has ganado de verdad al año.
+    Son solo valores por defecto sugeridos; el usuario puede sobreescribirlos."""
+    q = select(
+        WalletTransaction.op_date, WalletTransaction.shares,
+        WalletTransaction.amount, WalletTransaction.fee,
+    ).where(WalletTransaction.user_id == user_id)
+    if wallet_id:
+        q = q.where(WalletTransaction.wallet_id == wallet_id)
+    ops = db.session.execute(q.order_by(WalletTransaction.op_date)).all()
+
+    pf = portfolio(user_id, wallet_id=wallet_id)
+    tot = pf["totals"]
+    out = {
+        "current_value": tot["value"],
+        "current_cost": tot["cost"],
+        "months_active": 0,
+        "avg_monthly_contribution": 0.0,
+        "avg_annual_return_pct": 0.0,
+        "total_pnl_pct": tot["pnl_pct"] or 0.0,
+    }
+    if not ops:
+        return out
+
+    today = date_type.today()
+    buys = [o for o in ops if float(o.shares) >= 0]
+    gross_buys = sum(float(o.amount) + float(o.fee or 0) for o in buys)
+    if buys:
+        f, l = buys[0].op_date, buys[-1].op_date        # ops ya vienen ordenadas por fecha
+        span = max(1, (l.year - f.year) * 12 + (l.month - f.month) + 1)
+    else:
+        span = 1
+    out["months_active"] = span
+    out["avg_monthly_contribution"] = round(gross_buys / span, 2)
+
+    # TIR (money-weighted): cada operación es un flujo −(amount+fee) (la compra resta;
+    # la venta suma, porque su amount es negativo) y el valor actual entra hoy.
+    cfs = [(o.op_date, -(float(o.amount) + float(o.fee or 0))) for o in ops]
+    if out["current_value"]:
+        cfs.append((today, out["current_value"]))
+    irr = _xirr(cfs)
+    out["xirr_annual_pct"] = round(irr * 100, 2) if irr is not None else 0.0
+
+    # CAGR (calendario): la rentabilidad acumulada repartida sobre el tiempo transcurrido
+    # desde la primera operación (más conservadora e intuitiva para proyectar).
+    first_op = ops[0].op_date
+    elapsed = max(1, (today.year - first_op.year) * 12 + (today.month - first_op.month) + 1)
+    tr = (tot["pnl_pct"] or 0) / 100.0
+    out["elapsed_months"] = elapsed
+    out["cagr_annual_pct"] = round(((1 + tr) ** (12.0 / elapsed) - 1) * 100, 2) if tr > -1 else 0.0
+
+    # Compatibilidad: avg = TIR (money-weighted)
+    out["avg_annual_return_pct"] = out["xirr_annual_pct"]
+    return out
+
+
 def wallets_summary(user_id: str) -> list[dict]:
     """Valor y P&L por cartera."""
     wallets = db.session.execute(

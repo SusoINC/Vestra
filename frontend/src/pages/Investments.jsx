@@ -71,6 +71,7 @@ export default function Investments() {
   const [tsLoading, setTsLoading] = useState(false);
   const [catalogues, setCatalogues] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState("cartera");   // cartera | proyeccion
 
   // Filtros completos (cartera + plataforma + tipo + activo) → KPIs, donut, operaciones, serie
   const filterParams = useCallback((extra = {}) => {
@@ -190,7 +191,20 @@ export default function Investments() {
         </div>
       </div>
 
-      {!data ? (
+      {/* Tabs Cartera / Proyección */}
+      <div className="flex gap-1 bg-navy-800 rounded-lg p-1 border border-navy-700 w-fit mb-5">
+        {[["cartera", "Cartera"], ["proyeccion", "Proyección"]].map(([v, label]) => (
+          <button key={v} onClick={() => setTab(v)}
+            className={`px-4 py-1.5 rounded text-sm transition ${tab === v
+              ? "bg-navy-600 text-white font-medium" : "text-navy-400 hover:text-white"}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === "proyeccion" ? (
+        <Projection walletId={walletId} />
+      ) : !data ? (
         <p className="text-navy-400">Cargando…</p>
       ) : (
         <div className={`space-y-5 transition-opacity duration-200 ${loading ? "opacity-60" : "opacity-100"}`}>
@@ -484,6 +498,218 @@ export default function Investments() {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+// ── Proyección ────────────────────────────────────────────────────────────────
+function ProjTooltip({ active, payload, label, scen }) {
+  if (!active || !payload?.length) return null;
+  const row = payload[0].payload;
+  return (
+    <div className="bg-navy-950 border border-navy-600 rounded-lg px-3 py-2 text-xs shadow-xl space-y-0.5">
+      <p className="text-navy-300 mb-1">{label}</p>
+      {[...scen].reverse().map((s) => (
+        <p key={s.key} style={{ color: s.color }}>{s.label}: <span className="font-semibold">{fmtEUR(row[s.key])}</span></p>
+      ))}
+      <p className="pt-0.5 border-t border-navy-700" style={{ color: C_INVESTED }}>Aportado: <span className="font-semibold">{fmtEUR(row.invested)}</span></p>
+    </div>
+  );
+}
+
+const YEARS_OPTS = [5, 10, 15, 20, 30];
+
+function Projection({ walletId }) {
+  const [inp, setInp] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [contribMode, setContribMode] = useState("avg");   // avg | custom
+  const [customContrib, setCustomContrib] = useState("");
+  const [retMode, setRetMode] = useState("cagr");          // cagr | xirr | custom
+  const [customRet, setCustomRet] = useState("");
+  const [years, setYears] = useState(10);
+
+  useEffect(() => {
+    setLoading(true);
+    investmentApi.getProjection(walletId ? { wallet_id: walletId } : {})
+      .then((r) => setInp(r.data.data)).finally(() => setLoading(false));
+  }, [walletId]);
+
+  const proj = useMemo(() => {
+    if (!inp) return null;
+    const contribution = contribMode === "avg" ? inp.avg_monthly_contribution : (parseFloat(customContrib) || 0);
+    const annualRet = retMode === "cagr" ? inp.cagr_annual_pct
+      : retMode === "xirr" ? inp.xirr_annual_pct
+      : (parseFloat(customRet) || 0);
+    const months = years * 12;
+    const V0 = inp.current_value, cost0 = inp.current_cost;
+    const scen = [
+      { key: "cons", label: "Conservador", rate: Math.round((annualRet - 2) * 10) / 10, color: "#f59e0b" },
+      { key: "base", label: "Base", rate: annualRet, color: C_VALUE },
+      { key: "opt", label: "Optimista", rate: Math.round((annualRet + 2) * 10) / 10, color: C_GAIN },
+    ];
+    const mr = Object.fromEntries(scen.map((s) => [s.key, Math.pow(1 + s.rate / 100, 1 / 12) - 1]));
+    const v = Object.fromEntries(scen.map((s) => [s.key, V0]));
+    const now = new Date();
+    const lbl = (m) => { const d = new Date(now.getFullYear(), now.getMonth() + m, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
+    const series = [];
+    for (let m = 0; m <= months; m++) {
+      if (m > 0) scen.forEach((s) => { v[s.key] = v[s.key] * (1 + mr[s.key]) + contribution; });
+      const row = { date: lbl(m), invested: Math.round(cost0 + contribution * m) };
+      scen.forEach((s) => { row[s.key] = Math.round(Math.max(0, v[s.key])); });
+      series.push(row);
+    }
+    const totalInvested = cost0 + contribution * months;
+    const final = series[series.length - 1];
+    return { contribution, annualRet, scen, series, totalInvested, final };
+  }, [inp, contribMode, customContrib, retMode, customRet, years]);
+
+  if (loading || !proj) return <p className="text-navy-400">Cargando…</p>;
+
+  const { contribution, annualRet, scen, series, totalInvested, final } = proj;
+  const baseGain = final.base - totalInvested;
+  const inpCls = "bg-navy-900 border border-navy-600 text-white rounded-lg px-3 py-1.5 text-sm w-32 focus:outline-none focus:border-champagne";
+  const seg = (on) => `px-3 py-1.5 rounded text-xs transition ${on ? "bg-navy-600 text-white font-medium" : "text-navy-400 hover:text-white"}`;
+
+  return (
+    <div className="space-y-5">
+      {/* Controles */}
+      <div className="bg-navy-800 border border-navy-700 rounded-xl p-5 grid grid-cols-1 md:grid-cols-3 gap-5">
+        {/* Aportación mensual */}
+        <div>
+          <p className="text-navy-300 text-sm font-medium mb-2">Aportación mensual</p>
+          <div className="flex gap-1 bg-navy-900 rounded-lg p-1 border border-navy-700 w-fit mb-2">
+            <button className={seg(contribMode === "avg")} onClick={() => setContribMode("avg")}>Media ({fmtEUR(inp.avg_monthly_contribution)})</button>
+            <button className={seg(contribMode === "custom")} onClick={() => setContribMode("custom")}>Personalizada</button>
+          </div>
+          {contribMode === "custom" && (
+            <div className="flex items-center gap-2">
+              <input type="number" min="0" step="50" value={customContrib} placeholder="€ / mes"
+                onChange={(e) => setCustomContrib(e.target.value)} className={inpCls} />
+              <span className="text-navy-500 text-xs">€/mes</span>
+            </div>
+          )}
+          <p className="text-navy-600 text-xs mt-1">Usando <span className="text-navy-300">{fmtEUR(contribution)}</span>/mes</p>
+        </div>
+
+        {/* Rendimiento anual */}
+        <div>
+          <p className="text-navy-300 text-sm font-medium mb-2">Rendimiento anual</p>
+          <div className="flex flex-wrap gap-1 bg-navy-900 rounded-lg p-1 border border-navy-700 w-fit mb-2">
+            <button className={seg(retMode === "cagr")} onClick={() => setRetMode("cagr")}>CAGR ({inp.cagr_annual_pct}%)</button>
+            <button className={seg(retMode === "xirr")} onClick={() => setRetMode("xirr")}>TIR ({inp.xirr_annual_pct}%)</button>
+            <button className={seg(retMode === "custom")} onClick={() => setRetMode("custom")}>Otro</button>
+          </div>
+          {retMode === "custom" && (
+            <div className="flex items-center gap-2">
+              <input type="number" step="0.5" value={customRet} placeholder="%"
+                onChange={(e) => setCustomRet(e.target.value)} className={inpCls} />
+              <span className="text-navy-500 text-xs">% / año</span>
+            </div>
+          )}
+          <p className="text-navy-600 text-xs mt-1">
+            {retMode === "cagr" ? "acumulado repartido en los años (conservador)"
+              : retMode === "xirr" ? "money-weighted (tu dinero mientras invertido)"
+              : "define tu propio %"} · base <span className="text-navy-300">{annualRet}%</span> ±2 pp
+          </p>
+        </div>
+
+        {/* Horizonte */}
+        <div>
+          <p className="text-navy-300 text-sm font-medium mb-2">Horizonte</p>
+          <div className="flex flex-wrap gap-1 bg-navy-900 rounded-lg p-1 border border-navy-700 w-fit">
+            {YEARS_OPTS.map((y) => (
+              <button key={y} className={seg(years === y)} onClick={() => setYears(y)}>{y} años</button>
+            ))}
+          </div>
+          <p className="text-navy-600 text-xs mt-1">Partiendo de {fmtEUR(inp.current_value)} hoy</p>
+        </div>
+      </div>
+
+      {/* KPIs escenario base */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="bg-navy-800 border border-navy-700 rounded-xl p-4">
+          <p className="text-navy-400 text-xs">Valor estimado ({years}a)</p>
+          <p className="text-2xl font-bold mt-1" style={{ color: C_VALUE }}>{fmtEUR(final.base)}</p>
+        </div>
+        <div className="bg-navy-800 border border-navy-700 rounded-xl p-4">
+          <p className="text-navy-400 text-xs">Total aportado</p>
+          <p className="text-2xl font-bold text-navy-200 mt-1">{fmtEUR(totalInvested)}</p>
+        </div>
+        <div className="bg-navy-800 border border-navy-700 rounded-xl p-4">
+          <p className="text-navy-400 text-xs">Ganancia estimada</p>
+          <p className="text-2xl font-bold text-green-400 mt-1">+{fmtEUR(baseGain)}</p>
+        </div>
+        <div className="bg-navy-800 border border-navy-700 rounded-xl p-4">
+          <p className="text-navy-400 text-xs">Rango ({scen[0].rate}–{scen[2].rate}%)</p>
+          <p className="text-sm font-semibold mt-2">
+            <span style={{ color: scen[0].color }}>{fmtEUR(final.cons)}</span>
+            <span className="text-navy-500"> … </span>
+            <span style={{ color: scen[2].color }}>{fmtEUR(final.opt)}</span>
+          </p>
+        </div>
+      </div>
+
+      {/* Gráfico */}
+      <div className="bg-navy-800 border border-navy-700 rounded-xl p-5">
+        <div className="flex flex-wrap items-center gap-4 mb-3 text-xs text-navy-400">
+          <p className="text-navy-300 text-sm font-medium mr-2">Proyección mensual</p>
+          {[...scen].reverse().map((s) => (
+            <span key={s.key} className="flex items-center gap-1.5"><span className="w-4 h-0.5 rounded" style={{ background: s.color }} /> {s.label} ({s.rate}%)</span>
+          ))}
+          <span className="flex items-center gap-1.5"><span className="w-4 h-0.5 rounded" style={{ background: C_INVESTED }} /> Aportado</span>
+        </div>
+        <ResponsiveContainer width="100%" height={300}>
+          <ComposedChart data={series}>
+            <CartesianGrid strokeDasharray="3 3" stroke="#21305a" vertical={false} />
+            <XAxis dataKey="date" tick={{ fill: "#7f94bc", fontSize: 10 }} axisLine={false} tickLine={false}
+              minTickGap={50} tickFormatter={(d) => d.slice(0, 4)} />
+            <YAxis tick={{ fill: "#7f94bc", fontSize: 10 }} axisLine={false} tickLine={false} width={55}
+              tickFormatter={(v) => v >= 1000 ? `${Math.round(v / 1000)}k` : v} />
+            <Tooltip content={<ProjTooltip scen={scen} />} />
+            <Line type="monotone" dataKey="invested" stroke={C_INVESTED} strokeWidth={2} strokeDasharray="5 4" dot={false} isAnimationActive={false} />
+            <Line type="monotone" dataKey="cons" stroke={scen[0].color} strokeWidth={2} dot={false} isAnimationActive={false} />
+            <Line type="monotone" dataKey="opt" stroke={scen[2].color} strokeWidth={2} dot={false} isAnimationActive={false} />
+            <Line type="monotone" dataKey="base" stroke={scen[1].color} strokeWidth={2.5} dot={false} isAnimationActive={false} />
+          </ComposedChart>
+        </ResponsiveContainer>
+      </div>
+
+      {/* Tabla de escenarios */}
+      <div className="bg-navy-800 border border-navy-700 rounded-xl overflow-hidden">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-navy-700 text-navy-400 text-xs uppercase tracking-wide">
+              <th className="text-left px-4 py-2.5">Escenario</th>
+              <th className="text-right px-3 py-2.5">Rend. anual</th>
+              <th className="text-right px-3 py-2.5">Valor final</th>
+              <th className="text-right px-4 py-2.5">Ganancia</th>
+            </tr>
+          </thead>
+          <tbody>
+            {[...scen].reverse().map((s) => (
+              <tr key={s.key} className="border-b border-navy-700/50">
+                <td className="px-4 py-2.5">
+                  <span className="flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-sm" style={{ background: s.color }} />
+                    <span className="text-white">{s.label}</span>
+                  </span>
+                </td>
+                <td className="px-3 py-2.5 text-right text-navy-300">{s.rate}%</td>
+                <td className="px-3 py-2.5 text-right text-white font-medium">{fmtEUR(final[s.key])}</td>
+                <td className="px-4 py-2.5 text-right text-green-400">+{fmtEUR(final[s.key] - totalInvested)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <p className="text-navy-600 text-xs leading-relaxed">
+        Interés compuesto mensual. <span className="text-navy-400">Aportación media</span> = total comprado ÷ meses entre tu 1ª y última compra
+        (incluye los meses sin invertir). Dos formas de ver tu rendimiento hasta hoy:
+        <span className="text-navy-400"> CAGR {inp.cagr_annual_pct}%</span> = el {inp.total_pnl_pct}% acumulado repartido en los {inp.elapsed_months} meses
+        transcurridos (conservador); <span className="text-navy-400">TIR {inp.xirr_annual_pct}%</span> = money-weighted, más alta porque fuiste
+        aportando y el euro medio lleva menos tiempo invertido. Rentabilidad pasada no garantiza resultados futuros — a 20-30 años usa un % prudente.
+      </p>
     </div>
   );
 }
