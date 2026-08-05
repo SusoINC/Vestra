@@ -7,7 +7,8 @@ import useAuthStore from "../store/authStore";
 import financeApi from "../api/finance";
 import investmentApi from "../api/investment";
 import { fmtEUR } from "../utils/format";
-import CalendarHeatmap from "../components/charts/CalendarHeatmap";
+import CalendarHeatmap, { BAND_SAMPLES } from "../components/charts/CalendarHeatmap";
+import useThemeStore from "../store/themeStore";
 import Gauge from "../components/charts/Gauge";
 
 const MONTHS = ["Ene", "Feb", "Mar", "Abr", "May", "Jun",
@@ -66,12 +67,10 @@ export default function Dashboard() {
 
   const k = data?.kpis;
 
-  // Máximo de gasto diario para escalar ambos heatmaps con la misma escala
-  const heatMax = useMemo(() => {
-    if (!data) return 1;
-    const all = [...data.heatmap.current, ...data.heatmap.previous].map((d) => d.amount);
-    return Math.max(1, ...all);
-  }, [data]);
+  // Tema efectivo: la leyenda del heatmap usa la misma rampa que las celdas
+  const themeMode = useThemeStore((s) => s.mode);
+  const isLight = themeMode === "light"
+    || (themeMode === "system" && !window.matchMedia("(prefers-color-scheme: dark)").matches);
 
   const DONUT_KEY = { all: "top_categories", fixed: "top_categories_fixed", variable: "top_categories_variable" };
   const pieData = (data?.[DONUT_KEY[donutMode]] || []).map((c) => ({
@@ -218,19 +217,29 @@ export default function Dashboard() {
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
               <div>
                 <p className="text-navy-400 text-xs mb-2 font-medium">{year}</p>
-                <CalendarHeatmap data={data.heatmap.current} year={year} max={heatMax} />
+                <CalendarHeatmap data={data.heatmap.current} year={year} />
               </div>
               <div>
                 <p className="text-navy-400 text-xs mb-2 font-medium">{year - 1}</p>
-                <CalendarHeatmap data={data.heatmap.previous} year={year - 1} max={heatMax} />
+                <CalendarHeatmap data={data.heatmap.previous} year={year - 1} />
               </div>
             </div>
-            <div className="flex items-center gap-2 mt-4 justify-end">
-              <span className="text-navy-500 text-xs">Menos</span>
-              {["#1b2a4a", "#3a5490", "#78564a", "#c9922a", "#e8cfa2"].map((c, i) => (
-                <span key={i} className="w-3 h-3 rounded-sm" style={{ background: c }} />
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-4 justify-end">
+              <span className="flex items-center gap-1.5">
+                <span className="w-3 h-3 rounded-sm" style={{ boxShadow: "inset 0 0 0 1px rgba(127,148,188,.15)" }} />
+                <span className="text-navy-500 text-xs">Sin gasto</span>
+              </span>
+              {BAND_SAMPLES(isLight).map((b) => (
+                <span key={b.label} className="flex items-center gap-1.5">
+                  <span className="flex gap-[2px]">
+                    {b.colors.map((c, i) => (
+                      <span key={i} className={`w-3 h-3 rounded-sm${b.alert && i === b.colors.length - 1 ? " vestra-heat-alert" : ""}`}
+                        style={{ background: c }} />
+                    ))}
+                  </span>
+                  <span className={`text-xs ${b.alert ? "text-red-400" : "text-navy-500"}`}>{b.label}</span>
+                </span>
               ))}
-              <span className="text-navy-500 text-xs">Más</span>
             </div>
           </div>
         </div>
