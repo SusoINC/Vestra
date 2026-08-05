@@ -36,15 +36,19 @@ class Vehicle(db.Model):
     purchase_date: Mapped[date_type | None] = mapped_column(Date)
     market_search: Mapped[str | None] = mapped_column(String(255))  # palabras para buscar comparables
 
-    fuel_logs: Mapped[list["FuelLog"]] = relationship("FuelLog", back_populates="vehicle")
+    # Al borrar el vehículo se borra todo lo suyo (si no, SQLAlchemy intentaría
+    # poner vehicle_id a NULL y la FK NOT NULL lo rechaza)
+    fuel_logs: Mapped[list["FuelLog"]] = relationship(
+        "FuelLog", back_populates="vehicle", cascade="all, delete-orphan"
+    )
     valuations: Mapped[list["VehicleValuation"]] = relationship(
         "VehicleValuation", back_populates="vehicle", cascade="all, delete-orphan"
     )
     service_records: Mapped[list["ServiceRecord"]] = relationship(
-        "ServiceRecord", back_populates="vehicle"
+        "ServiceRecord", back_populates="vehicle", cascade="all, delete-orphan"
     )
     maintenance_alerts: Mapped[list["MaintenanceAlert"]] = relationship(
-        "MaintenanceAlert", back_populates="vehicle"
+        "MaintenanceAlert", back_populates="vehicle", cascade="all, delete-orphan"
     )
     restoration_projects: Mapped[list["RestorationProject"]] = relationship(
         "RestorationProject", back_populates="vehicle"
@@ -108,6 +112,8 @@ class MaintenanceType(db.Model):
     interval_months: Mapped[int | None] = mapped_column(Integer)
     description: Mapped[str | None] = mapped_column(Text)
     prescriptive: Mapped[bool] = mapped_column(Boolean, default=True)
+    applies_fuel: Mapped[str | None] = mapped_column(String(16))  # None = todos
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class ServiceRecord(db.Model):

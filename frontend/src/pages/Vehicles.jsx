@@ -20,11 +20,14 @@ export default function Vehicles() {
   const [saving, setSaving] = useState(false);
   const navigate = useNavigate();
 
+  const [alerts, setAlerts] = useState({});
+
   const load = async () => {
     setLoading(true);
     try {
-      const r = await vehicleApi.list();
+      const [r, a] = await Promise.all([vehicleApi.list(), vehicleApi.maintenanceAlerts()]);
       setVehicles(r.data.data);
+      setAlerts(Object.fromEntries(a.data.data.map((x) => [x.vehicle_id, x])));
     } finally {
       setLoading(false);
     }
@@ -98,7 +101,17 @@ export default function Vehicles() {
                   <p className="text-white text-lg font-semibold">{v.nickname}</p>
                   <p className="text-navy-500 text-xs font-mono">{v.plate || "—"}</p>
                 </div>
-                <span className="text-2xl">🚗</span>
+                <div className="flex items-center gap-1.5">
+                  {alerts[v.id]?.overdue > 0 && (
+                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-red-500/20 text-red-300"
+                      title="Mantenimientos vencidos">🔧 {alerts[v.id].overdue}</span>
+                  )}
+                  {alerts[v.id]?.soon > 0 && (
+                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300"
+                      title="Mantenimientos próximos">🔧 {alerts[v.id].soon}</span>
+                  )}
+                  <span className="text-2xl">🚗</span>
+                </div>
               </div>
               {v.market_value != null && (
                 <div className="mt-3 flex items-baseline gap-2">

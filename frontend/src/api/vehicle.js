@@ -12,6 +12,16 @@ const vehicleApi = {
   deleteValuation: (valId) => axiosClient.delete(`/vehicles/valuations/${valId}`),
   estimateValuation: (id) => axiosClient.get(`/vehicles/${id}/valuations/estimate`),
 
+  maintenanceTypes: (params = {}) => axiosClient.get("/vehicles/maintenance/types", { params }),
+  createMaintenanceType: (data) => axiosClient.post("/vehicles/maintenance/types", data),
+  maintenanceAlerts: () => axiosClient.get("/vehicles/maintenance/alerts"),
+  vehicleMaintenance: (id) => axiosClient.get(`/vehicles/${id}/maintenance`),
+  listServices: (id) => axiosClient.get(`/vehicles/${id}/services`),
+  createService: (id, data) => axiosClient.post(`/vehicles/${id}/services`, data),
+  deleteService: (recordId) => axiosClient.delete(`/vehicles/services/${recordId}`),
+  dismissMaintenance: (id, typeId, undo = false) =>
+    axiosClient.post(`/vehicles/${id}/maintenance/${typeId}/dismiss`, { undo }),
+
   listFuel: (id) => axiosClient.get(`/vehicles/${id}/fuel`),
   createFuel: (id, data) => axiosClient.post(`/vehicles/${id}/fuel`, data),
   updateFuel: (logId, data) => axiosClient.put(`/vehicles/fuel/${logId}`, data),

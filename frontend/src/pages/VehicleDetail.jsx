@@ -29,6 +29,7 @@ export default function VehicleDetail() {
   const [estimate, setEstimate] = useState(null);   // propuesta de comparables (sin guardar)
   const [estimating, setEstimating] = useState(false);
   const [estError, setEstError] = useState("");
+  const [vTab, setVTab] = useState("fuel");
 
   const FUEL_TYPES = [
     ["diesel", "Diésel"], ["gasoline", "Gasolina"], ["hybrid", "Híbrido"], ["electric", "Eléctrico"],
@@ -199,6 +200,19 @@ export default function VehicleDetail() {
           </div>
         </div>
       )}
+
+      {/* Tabs */}
+      <div className="flex gap-1 bg-navy-800 rounded-lg p-1 border border-navy-700 w-fit mb-5">
+        {[["fuel", "⛽ Combustible"], ["maint", "🔧 Mantenimiento"]].map(([k, label]) => (
+          <button key={k} onClick={() => setVTab(k)}
+            className={`px-4 py-1.5 rounded text-sm transition ${vTab === k
+              ? "bg-navy-600 text-white font-medium" : "text-navy-400 hover:text-white"}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {vTab === "maint" ? <Maintenance vehicleId={id} fuelType={v.fuel_type} /> : <>
 
       {/* KPIs */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 mb-5">
@@ -446,8 +460,216 @@ export default function VehicleDetail() {
           </table>
         </div>
       </div>
+      </>}
 
       <style>{`.inp{width:100%;background:rgb(var(--navy-900));border:1px solid rgb(var(--navy-600));border-radius:.4rem;padding:.4rem .55rem;font-size:.8rem;color:rgb(var(--c-white))}`}</style>
+    </div>
+  );
+}
+
+// ── Mantenimiento ────────────────────────────────────────────────────────────
+const ST = {
+  overdue: { label: "Vencido", cls: "text-red-400", dot: "#ef4444" },
+  soon:    { label: "Próximo", cls: "text-amber-400", dot: "#eab308" },
+  ok:      { label: "Al día",  cls: "text-green-400", dot: "#22c55e" },
+  unknown: { label: "Sin registro", cls: "text-navy-500", dot: "#475569" },
+};
+const CAT_LABEL = {
+  engine: "Motor", fluids: "Fluidos", brakes: "Frenos", tires: "Ruedas",
+  electrical: "Eléctrico", bodywork: "Carrocería", legal: "Legal", inspection: "Inspección",
+};
+
+function Maintenance({ vehicleId, fuelType }) {
+  const [st, setSt] = useState(null);
+  const [types, setTypes] = useState([]);
+  const [records, setRecords] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [showAll, setShowAll] = useState(false);
+  const [form, setForm] = useState(null);   // {maintenance_type_id, service_date, odometer_km, cost, workshop}
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [m, t, r] = await Promise.all([
+        vehicleApi.vehicleMaintenance(vehicleId),
+        vehicleApi.maintenanceTypes(fuelType ? { fuel_type: fuelType } : {}),
+        vehicleApi.listServices(vehicleId),
+      ]);
+      setSt(m.data.data); setTypes(t.data.data); setRecords(r.data.data);
+    } finally { setLoading(false); }
+  }, [vehicleId, fuelType]);
+  useEffect(() => { load(); }, [load]);
+
+  const openForm = (typeId) => setForm({
+    maintenance_type_id: typeId || (types[0]?.id ?? ""),
+    service_date: today(), odometer_km: st?.current_km ?? "", cost: "", workshop: "",
+  });
+  const save = async () => {
+    if (!form?.maintenance_type_id) return;
+    await vehicleApi.createService(vehicleId, {
+      ...form,
+      odometer_km: form.odometer_km === "" ? null : Number(form.odometer_km),
+      cost: form.cost === "" ? null : Number(form.cost),
+      workshop: form.workshop || null,
+    });
+    setForm(null); load();
+  };
+  const removeRec = async (r) => {
+    if (!window.confirm(`¿Eliminar "${r.type_name}" del ${r.service_date}?`)) return;
+    await vehicleApi.deleteService(r.id); load();
+  };
+  const toggleDismiss = async (it) => {
+    await vehicleApi.dismissMaintenance(vehicleId, it.type_id, it.dismissed); load();
+  };
+
+  if (loading || !st) return <p className="text-navy-400">Cargando…</p>;
+  const items = showAll ? st.items : st.items.filter((i) => i.status !== "unknown");
+  const hidden = st.items.length - items.length;
+
+  const when = (it) => {
+    if (it.status === "unknown") return "registra el último para empezar a avisarte";
+    const bits = [];
+    if (it.days_left != null) bits.push(it.days_left < 0 ? `venció hace ${-it.days_left} d` : `${it.days_left} d`);
+    if (it.km_left != null) bits.push(it.km_left < 0 ? `${-it.km_left} km pasado` : `${it.km_left.toLocaleString("es-ES")} km`);
+    if (it.est_days_km != null && it.reason === "km")
+      bits.push(it.est_days_km < 0 ? "ya tocaba" : `≈${Math.round(it.est_days_km / 30)} meses a tu ritmo`);
+    return bits.join(" · ");
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Resumen */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <Kpi label="Vencidos" value={st.counts.overdue} big />
+        <Kpi label="Próximos" value={st.counts.soon} />
+        <Kpi label="Seguidos" value={`${st.counts.tracked}/${st.items.length}`} />
+        <Kpi label="Tu ritmo" value={st.km_per_month != null ? st.km_per_month.toLocaleString("es-ES") : "—"} unit="km/mes" />
+      </div>
+
+      {/* Estado de cada mantenimiento */}
+      <div className="bg-navy-800 border border-navy-700 rounded-xl p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div>
+            <p className="text-navy-300 text-sm font-medium">Estado de mantenimientos</p>
+            <p className="text-navy-500 text-xs">vencimiento por km o por fecha — manda el que llegue antes</p>
+          </div>
+          <button onClick={() => openForm()}
+            className="bg-champagne text-[#0a1020] font-semibold rounded-lg px-3 py-1.5 text-sm hover:bg-gold-400 transition">
+            ＋ Registrar servicio
+          </button>
+        </div>
+
+        {items.length === 0 ? (
+          <p className="text-navy-500 text-sm py-6 text-center">
+            Aún no sigues ningún mantenimiento. Registra el último servicio de cada tipo y Vestra calculará el próximo.
+          </p>
+        ) : (
+          <div className="space-y-1">
+            {items.map((it) => {
+              const s = ST[it.status];
+              return (
+                <div key={it.type_id}
+                  className={`flex items-center justify-between gap-2 py-1.5 border-b border-navy-700/40 ${it.dismissed ? "opacity-40" : ""}`}>
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span className="w-2 h-2 rounded-full shrink-0" style={{ background: s.dot }} />
+                    <span className="text-navy-100 text-sm truncate">{it.name}</span>
+                    <span className="text-navy-600 text-[10px] uppercase hidden sm:inline">{CAT_LABEL[it.category] || it.category}</span>
+                  </span>
+                  <span className="flex items-center gap-3 shrink-0">
+                    <span className="text-right">
+                      <span className={`text-xs font-medium ${s.cls}`}>{s.label}</span>
+                      <span className="block text-navy-500 text-[10px]">{when(it)}</span>
+                    </span>
+                    <button onClick={() => openForm(it.type_id)} title="Registrar este servicio"
+                      className="text-navy-400 hover:text-champagne text-xs">✚</button>
+                    <button onClick={() => toggleDismiss(it)} title={it.dismissed ? "Reactivar" : "Silenciar"}
+                      className="text-navy-600 hover:text-white text-xs">{it.dismissed ? "↺" : "✕"}</button>
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {hidden > 0 && (
+          <button onClick={() => setShowAll(true)} className="text-champagne hover:text-gold-300 text-xs mt-3">
+            Ver {hidden} mantenimiento{hidden !== 1 ? "s" : ""} sin registro →
+          </button>
+        )}
+        {showAll && (
+          <button onClick={() => setShowAll(false)} className="text-navy-400 hover:text-white text-xs mt-3">
+            Ocultar los que no sigo
+          </button>
+        )}
+      </div>
+
+      {/* Alta de servicio */}
+      {form && (
+        <div className="bg-navy-800 border border-champagne/40 rounded-xl p-5">
+          <p className="text-navy-300 text-sm font-medium mb-3">Registrar servicio</p>
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-2 items-end">
+            <FF label="Tipo">
+              <select value={form.maintenance_type_id} className="inp"
+                onChange={(e) => setForm({ ...form, maintenance_type_id: e.target.value })}>
+                {types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+              </select>
+            </FF>
+            <FF label="Fecha"><input type="date" value={form.service_date} className="inp"
+              onChange={(e) => setForm({ ...form, service_date: e.target.value })} /></FF>
+            <FF label="Odómetro km"><input type="number" value={form.odometer_km} className="inp text-right"
+              onChange={(e) => setForm({ ...form, odometer_km: e.target.value })} /></FF>
+            <FF label="Coste €"><input type="number" step="0.01" value={form.cost} className="inp text-right"
+              onChange={(e) => setForm({ ...form, cost: e.target.value })} /></FF>
+            <FF label="Taller"><input value={form.workshop} className="inp"
+              onChange={(e) => setForm({ ...form, workshop: e.target.value })} placeholder="opcional" /></FF>
+          </div>
+          <div className="mt-3 flex justify-end gap-2">
+            <button onClick={() => setForm(null)} className="text-navy-400 hover:text-white text-sm px-3 py-2">Cancelar</button>
+            <button onClick={save} className="bg-champagne text-[#0a1020] font-semibold rounded-lg px-5 py-2 text-sm hover:bg-gold-400 transition">Guardar</button>
+          </div>
+        </div>
+      )}
+
+      {/* Historial */}
+      <div className="bg-navy-800 border border-navy-700 rounded-xl overflow-hidden">
+        <div className="flex items-center justify-between px-5 pt-4 pb-2">
+          <p className="text-navy-300 text-sm font-medium">Historial de servicios</p>
+          <span className="text-navy-500 text-xs">
+            {records.length} · {fmtEUR(records.reduce((s, r) => s + (r.cost || 0), 0))} en total
+          </span>
+        </div>
+        {records.length === 0 ? (
+          <p className="text-navy-500 text-sm py-8 text-center">Sin servicios registrados</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-y border-navy-700 text-navy-400 text-xs uppercase tracking-wide">
+                  <th className="text-left px-4 py-2.5">Fecha</th>
+                  <th className="text-left px-3 py-2.5">Mantenimiento</th>
+                  <th className="text-right px-3 py-2.5">Odómetro</th>
+                  <th className="text-left px-3 py-2.5 hidden md:table-cell">Taller</th>
+                  <th className="text-right px-3 py-2.5">Coste</th>
+                  <th className="px-3 py-2.5"></th>
+                </tr>
+              </thead>
+              <tbody>
+                {records.map((r, i) => (
+                  <tr key={r.id} className={`border-b border-navy-700/50 ${i % 2 ? "bg-navy-900/20" : ""}`}>
+                    <td className="px-4 py-2.5 text-navy-400 whitespace-nowrap">{r.service_date}</td>
+                    <td className="px-3 py-2.5 text-white">{r.type_name}</td>
+                    <td className="px-3 py-2.5 text-right text-navy-300">{r.odometer_km ? r.odometer_km.toLocaleString("es-ES") : "—"}</td>
+                    <td className="px-3 py-2.5 text-navy-400 hidden md:table-cell">{r.workshop || "—"}</td>
+                    <td className="px-3 py-2.5 text-right text-navy-200">{r.cost != null ? fmtEUR(r.cost) : "—"}</td>
+                    <td className="px-3 py-2.5 text-right">
+                      <button onClick={() => removeRec(r)} className="text-navy-500 hover:text-red-400">🗑️</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
