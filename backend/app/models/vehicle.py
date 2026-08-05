@@ -31,8 +31,15 @@ class Vehicle(db.Model):
     status: Mapped[str] = mapped_column(String(16), default="active")  # active/stored/sold/restoration
     notes: Mapped[str | None] = mapped_column(Text)
     photo_url: Mapped[str | None] = mapped_column(String(512))
+    # Valoración de mercado
+    purchase_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    purchase_date: Mapped[date_type | None] = mapped_column(Date)
+    market_search: Mapped[str | None] = mapped_column(String(255))  # palabras para buscar comparables
 
     fuel_logs: Mapped[list["FuelLog"]] = relationship("FuelLog", back_populates="vehicle")
+    valuations: Mapped[list["VehicleValuation"]] = relationship(
+        "VehicleValuation", back_populates="vehicle", cascade="all, delete-orphan"
+    )
     service_records: Mapped[list["ServiceRecord"]] = relationship(
         "ServiceRecord", back_populates="vehicle"
     )
@@ -42,6 +49,28 @@ class Vehicle(db.Model):
     restoration_projects: Mapped[list["RestorationProject"]] = relationship(
         "RestorationProject", back_populates="vehicle"
     )
+
+
+class VehicleValuation(db.Model):
+    """Punto de valoración de mercado (manual o estimado por comparables)."""
+    __tablename__ = "vehicle_valuations"
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
+    )
+    vehicle_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("vehicles.id"), nullable=False
+    )
+    valuation_date: Mapped[date_type] = mapped_column(Date, nullable=False)
+    value: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    source: Mapped[str] = mapped_column(String(24), default="manual")  # manual / coches.net / autoscout24
+    sample_size: Mapped[int | None] = mapped_column(Integer)           # nº de comparables usados
+    note: Mapped[str | None] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+
+    vehicle: Mapped["Vehicle"] = relationship("Vehicle", back_populates="valuations")
 
 
 class FuelLog(db.Model):

@@ -100,6 +100,16 @@ export default function Vehicles() {
                 </div>
                 <span className="text-2xl">🚗</span>
               </div>
+              {v.market_value != null && (
+                <div className="mt-3 flex items-baseline gap-2">
+                  <span className="text-xl font-bold text-champagne">{fmtEUR(v.market_value)}</span>
+                  {v.market_gain_pct != null && (
+                    <span className={`text-xs font-medium ${v.market_gain >= 0 ? "text-green-400" : "text-red-400"}`}>
+                      {v.market_gain >= 0 ? "▲" : "▼"} {v.market_gain_pct >= 0 ? "+" : ""}{v.market_gain_pct}%
+                    </span>
+                  )}
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-3 mt-4 text-sm">
                 <Kpi label="Consumo medio" value={v.avg_l100 != null ? `${num(v.avg_l100)} l/100` : "—"} />
                 <Kpi label="Km" value={v.current_km != null ? `${v.current_km.toLocaleString("es-ES")} km` : "—"} />

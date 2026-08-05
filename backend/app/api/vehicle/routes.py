@@ -60,6 +60,51 @@ def delete_vehicle(vehicle_id):
     return ok({"message": "Vehículo eliminado"})
 
 
+# ── Valoración de mercado ────────────────────────────────────────────────────
+
+@bp.get("/<vehicle_id>/valuations")
+@jwt_required()
+def list_valuations(vehicle_id):
+    user = get_current_user()
+    return ok(svc.list_valuations(user.id, vehicle_id))
+
+
+@bp.post("/<vehicle_id>/valuations")
+@jwt_required()
+def add_valuation(vehicle_id):
+    user = get_current_user()
+    body = request.get_json(silent=True) or {}
+    if body.get("value") in (None, ""):
+        return error("MISSING_FIELDS", "value es obligatorio")
+    row = svc.add_valuation(user.id, vehicle_id, body)
+    if row is None:
+        return error("NOT_FOUND", "Vehículo no encontrado", 404)
+    return created(row)
+
+
+@bp.delete("/valuations/<valuation_id>")
+@jwt_required()
+def delete_valuation(valuation_id):
+    user = get_current_user()
+    if not svc.delete_valuation(user.id, valuation_id):
+        return error("NOT_FOUND", "Valoración no encontrada", 404)
+    return ok({"message": "Valoración eliminada"})
+
+
+@bp.get("/<vehicle_id>/valuations/estimate")
+@jwt_required()
+def estimate_valuation(vehicle_id):
+    """Propone un valor a partir de la mediana de comparables a la venta. No guarda nada."""
+    user = get_current_user()
+    v = svc.get_vehicle(user.id, vehicle_id)
+    if not v:
+        return error("NOT_FOUND", "Vehículo no encontrado", 404)
+    result = svc.fetch_market_value(v)
+    if not result.get("value"):
+        return error("NO_COMPARABLES", result.get("message", "No se encontraron comparables"), 422)
+    return ok(result)
+
+
 # ── Repostajes ───────────────────────────────────────────────────────────────
 
 @bp.get("/<vehicle_id>/fuel")

@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
 import {
-  ResponsiveContainer, AreaChart, Area, BarChart, Bar,
+  ResponsiveContainer, AreaChart, Area, BarChart, Bar, LineChart, Line,
   XAxis, YAxis, CartesianGrid, Tooltip,
 } from "recharts";
 import vehicleApi from "../api/vehicle";
@@ -23,6 +23,12 @@ export default function VehicleDetail() {
   const [editId, setEditId] = useState(null);
   const [editForm, setEditForm] = useState(null);
   const [editVeh, setEditVeh] = useState(null);
+  const [valAmount, setValAmount] = useState("");
+  const [valDate, setValDate] = useState(today());
+  const [showValForm, setShowValForm] = useState(false);
+  const [estimate, setEstimate] = useState(null);   // propuesta de comparables (sin guardar)
+  const [estimating, setEstimating] = useState(false);
+  const [estError, setEstError] = useState("");
 
   const FUEL_TYPES = [
     ["diesel", "Diésel"], ["gasoline", "Gasolina"], ["hybrid", "Híbrido"], ["electric", "Eléctrico"],
@@ -89,17 +95,62 @@ export default function VehicleDetail() {
     setEditVeh({
       nickname: v.nickname, make: v.make || "", model: v.model || "",
       year: v.year || "", plate: v.plate || "", fuel_type: v.fuel_type || "diesel",
+      purchase_price: v.purchase_price ?? "", purchase_date: v.purchase_date || "",
+      market_search: v.market_search || "",
     });
   };
   const saveVeh = async () => {
-    await vehicleApi.update(id, { ...editVeh, year: editVeh.year ? Number(editVeh.year) : null });
+    await vehicleApi.update(id, {
+      ...editVeh,
+      year: editVeh.year ? Number(editVeh.year) : null,
+      purchase_price: editVeh.purchase_price === "" ? null : Number(editVeh.purchase_price),
+      purchase_date: editVeh.purchase_date || null,
+      market_search: editVeh.market_search || null,
+    });
     setEditVeh(null);
+    load();
+  };
+
+  // Valoraciones
+  const runEstimate = async () => {
+    setEstimating(true); setEstError(""); setEstimate(null);
+    try {
+      const r = await vehicleApi.estimateValuation(id);
+      setEstimate(r.data.data);
+    } catch (e) {
+      setEstError(e?.response?.data?.error?.message || "No se pudieron obtener comparables");
+    } finally { setEstimating(false); }
+  };
+  const saveEstimate = async () => {
+    if (!estimate?.value) return;
+    await vehicleApi.addValuation(id, {
+      value: estimate.value, valuation_date: today(), source: estimate.source,
+      sample_size: estimate.sample_size,
+      note: `mediana de ${estimate.sample_size} anuncios${estimate.median_km ? ` · ${estimate.median_km.toLocaleString("es-ES")} km medios` : ""}`,
+    });
+    setEstimate(null);
+    load();
+  };
+  const addManualVal = async () => {
+    if (!valAmount) return;
+    await vehicleApi.addValuation(id, { value: Number(valAmount), valuation_date: valDate, source: "manual" });
+    setValAmount(""); setShowValForm(false);
+    load();
+  };
+  const removeVal = async (valId) => {
+    if (!window.confirm("¿Eliminar esta valoración?")) return;
+    await vehicleApi.deleteValuation(valId);
     load();
   };
 
   if (loading || !stats) return <p className="text-navy-400">Cargando…</p>;
   const v = stats.vehicle;
   const k = stats.kpis;
+  const val = stats.valuations || [];
+  const valSeries = [
+    ...(v.purchase_price != null && v.purchase_date ? [{ date: v.purchase_date, value: v.purchase_price }] : []),
+    ...val.map((x) => ({ date: x.valuation_date, value: x.value })),
+  ].sort((a, b) => (a.date || "").localeCompare(b.date || ""));
 
   return (
     <div>
@@ -137,7 +188,11 @@ export default function VehicleDetail() {
                 {FUEL_TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
               </select>
             </FF>
+            <FF label="Precio de compra €"><input type="number" step="0.01" value={editVeh.purchase_price} onChange={(e) => setEditVeh({ ...editVeh, purchase_price: e.target.value })} className="inp text-right" placeholder="lo que pagaste" /></FF>
+            <FF label="Fecha de compra"><input type="date" value={editVeh.purchase_date} onChange={(e) => setEditVeh({ ...editVeh, purchase_date: e.target.value })} className="inp" /></FF>
+            <FF label="Búsqueda comparables"><input value={editVeh.market_search} onChange={(e) => setEditVeh({ ...editVeh, market_search: e.target.value })} className="inp" placeholder="p. ej. bmw/z4" /></FF>
           </div>
+          <p className="text-navy-500 text-xs mt-2">La búsqueda usa AutoScout24 (marca/modelo). Vacío = se deriva de marca y modelo. Se filtra por tu año ±2 y combustible.</p>
           <div className="mt-3 flex justify-end gap-2">
             <button onClick={() => setEditVeh(null)} className="text-navy-400 hover:text-white text-sm px-3 py-2">Cancelar</button>
             <button onClick={saveVeh} className="bg-champagne text-[#0a1020] font-semibold rounded-lg px-5 py-2 text-sm hover:bg-gold-400 transition">Guardar</button>
@@ -153,6 +208,117 @@ export default function VehicleDetail() {
         <Kpi label="Gasto total" value={fmtEUR(k.total_cost)} />
         <Kpi label="Km recorridos" value={k.total_km != null ? k.total_km.toLocaleString("es-ES") : "—"} unit="km" />
         <Kpi label="Repostajes" value={k.fills} />
+      </div>
+
+      {/* Valor de mercado */}
+      <div className="bg-navy-800 border border-navy-700 rounded-xl p-5 mb-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div>
+            <p className="text-navy-300 text-sm font-medium">Valor de mercado</p>
+            <p className="text-navy-500 text-xs">mediana de comparables a la venta (AutoScout24) o valoración a mano</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button onClick={runEstimate} disabled={estimating}
+              className="bg-champagne text-[#0a1020] font-semibold rounded-lg px-3 py-1.5 text-sm hover:bg-gold-400 transition disabled:opacity-50">
+              {estimating ? "Buscando…" : "🔎 Buscar comparables"}
+            </button>
+            <button onClick={() => setShowValForm((s) => !s)}
+              className="text-navy-300 hover:text-white text-sm border border-navy-700 rounded-lg px-3 py-1.5">＋ Manual</button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-end gap-x-8 gap-y-2">
+          <div>
+            <p className="text-navy-500 text-xs">Valor estimado</p>
+            <p className="text-3xl font-bold text-white">{v.market_value != null ? fmtEUR(v.market_value) : "—"}</p>
+            {v.market_value_date && (
+              <p className="text-navy-500 text-xs mt-0.5">{v.market_source} · {v.market_value_date}</p>
+            )}
+          </div>
+          {v.purchase_price != null && (
+            <div>
+              <p className="text-navy-500 text-xs">Pagaste</p>
+              <p className="text-lg font-semibold text-navy-200">{fmtEUR(v.purchase_price)}</p>
+            </div>
+          )}
+          {v.market_gain != null && (
+            <div>
+              <p className="text-navy-500 text-xs">Revalorización</p>
+              <p className={`text-lg font-bold ${v.market_gain >= 0 ? "text-green-400" : "text-red-400"}`}>
+                {v.market_gain >= 0 ? "+" : ""}{fmtEUR(v.market_gain)} · {v.market_gain_pct >= 0 ? "+" : ""}{v.market_gain_pct}%
+              </p>
+            </div>
+          )}
+        </div>
+
+        {estError && <p className="text-red-400 text-xs mt-3">{estError}</p>}
+
+        {estimate && (
+          <div className="mt-4 bg-navy-900 border border-champagne/40 rounded-lg p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-navy-300 text-sm">Mediana de <span className="text-white font-semibold">{estimate.sample_size}</span> anuncios comparables</p>
+                <p className="text-2xl font-bold text-champagne mt-0.5">{fmtEUR(estimate.value)}</p>
+                <p className="text-navy-500 text-xs mt-0.5">
+                  rango {fmtEUR(estimate.price_min)}–{fmtEUR(estimate.price_max)}
+                  {estimate.median_km ? ` · ${estimate.median_km.toLocaleString("es-ES")} km medios` : ""}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button onClick={saveEstimate} className="bg-champagne text-[#0a1020] font-semibold rounded-lg px-4 py-2 text-sm hover:bg-gold-400 transition">Guardar</button>
+                <button onClick={() => setEstimate(null)} className="text-navy-400 hover:text-white text-sm px-2">Descartar</button>
+              </div>
+            </div>
+            {estimate.listings?.length > 0 && (
+              <div className="mt-3 space-y-1 border-t border-navy-700 pt-2">
+                {estimate.listings.map((s, i) => (
+                  <a key={i} href={s.url} target="_blank" rel="noopener noreferrer"
+                    className="flex items-center justify-between text-xs text-navy-300 hover:text-white">
+                    <span className="truncate">{s.year} · {s.title} · {s.km}</span>
+                    <span className="text-navy-400 whitespace-nowrap ml-2">{fmtEUR(s.price)}</span>
+                  </a>
+                ))}
+              </div>
+            )}
+            <p className="text-navy-600 text-[11px] mt-2">Estimación best-effort de anuncios públicos; ajusta la "búsqueda de comparables" del vehículo (Editar) si no cuadra.</p>
+          </div>
+        )}
+
+        {showValForm && (
+          <div className="mt-4 flex flex-wrap items-end gap-2">
+            <FF label="Valor €"><input type="number" step="0.01" value={valAmount} onChange={(e) => setValAmount(e.target.value)} className="inp text-right" /></FF>
+            <FF label="Fecha"><input type="date" value={valDate} onChange={(e) => setValDate(e.target.value)} className="inp" /></FF>
+            <button onClick={addManualVal} disabled={!valAmount} className="bg-champagne text-[#0a1020] font-semibold rounded-lg px-4 py-2 text-sm hover:bg-gold-400 transition disabled:opacity-40">Guardar</button>
+          </div>
+        )}
+
+        {valSeries.length >= 2 && (
+          <div className="mt-4">
+            <ResponsiveContainer width="100%" height={160}>
+              <LineChart data={valSeries}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#21305a" vertical={false} />
+                <XAxis dataKey="date" tick={{ fill: "#7f94bc", fontSize: 10 }} axisLine={false} tickLine={false} minTickGap={40} tickFormatter={(d) => d.slice(0, 7)} />
+                <YAxis tick={{ fill: "#7f94bc", fontSize: 10 }} axisLine={false} tickLine={false} width={50} domain={["auto", "auto"]} tickFormatter={(x) => x >= 1000 ? `${Math.round(x / 1000)}k` : x} />
+                <Tooltip content={<TT unit="€" money />} />
+                <Line type="monotone" dataKey="value" stroke="#d4af6e" strokeWidth={2.5} dot={{ r: 3, fill: "#d4af6e" }} isAnimationActive={false} />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+
+        {val.length > 0 && (
+          <div className="mt-3 space-y-1">
+            {[...val].reverse().map((x) => (
+              <div key={x.id} className="flex items-center justify-between text-xs border-b border-navy-700/40 pb-1">
+                <span className="text-navy-400">{x.valuation_date} · <span className="text-navy-500">{x.source}{x.sample_size ? ` (${x.sample_size})` : ""}</span></span>
+                <span className="flex items-center gap-3">
+                  <span className="text-navy-200 font-medium">{fmtEUR(x.value)}</span>
+                  <button onClick={() => removeVal(x.id)} className="text-navy-600 hover:text-red-400">✕</button>
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Gráficos */}
