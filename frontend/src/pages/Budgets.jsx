@@ -1034,6 +1034,7 @@ export default function Budgets() {
     try { return JSON.parse(localStorage.getItem("vestra_lines_sort")) || { key: "fecha", dir: "asc" }; }
     catch { return { key: "fecha", dir: "asc" }; }
   });
+  const [selBucket, setSelBucket] = useState(null);   // detalle por categoría al tocar una barra
   const [annual, setAnnual] = useState(null);
   const [catalogues, setCatalogues] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -1145,6 +1146,29 @@ export default function Budgets() {
   const gastoTotal = lineOutflow - anclado;            // lo que realmente se consume
   const tasaAnclaje = lineIncome ? (anclado / lineIncome) * 100 : 0;
 
+  // Detalle por categoría de un bucket (Ingresos / Anclado / Gasto fijo…) para el desplegable
+  const INCOME_COLOR = "#22c55e";
+  const incomeLines = lines.filter((l) => l.type_id === "T01");
+  const bucketCats = (key) => {
+    const src = key === "income" ? incomeLines : outLines.filter((l) => bucketOf(l)[0] === key);
+    const total = src.reduce((s, l) => s + Number(l.amount), 0);
+    const m = {};
+    src.forEach((l) => {
+      const cid = l.category_id || "—";
+      (m[cid] ||= { category_id: cid, total: 0, count: 0 });
+      m[cid].total += Number(l.amount); m[cid].count += 1;
+    });
+    return {
+      total,
+      cats: Object.values(m)
+        .map((x) => ({ ...x, cat: catMap[x.category_id], pct: total ? (x.total / total) * 100 : 0 }))
+        .sort((a, b) => b.total - a.total),
+    };
+  };
+  const selMeta = selBucket === "income"
+    ? { label: "Ingresos", color: INCOME_COLOR }
+    : salidaBuckets.find((b) => b.key === selBucket);
+
   return (
     <div>
       {/* Header + período */}
@@ -1237,16 +1261,21 @@ export default function Budgets() {
             {" · "}gastas <span className="text-navy-200 font-medium">{fmt(gastoTotal)}</span>
           </p>
 
-          {/* Ingresos */}
-          <div className="flex justify-between text-xs mb-1">
-            <span className="text-navy-300">Ingresos</span>
-            <span className="text-green-400 font-medium">{fmt(lineIncome)}</span>
-          </div>
-          <div className="h-3.5 bg-navy-900 rounded-full overflow-hidden mb-3">
-            <div className="h-full bg-green-500 rounded-full" style={{ width: `${(lineIncome / lineMax) * 100}%` }} />
-          </div>
+          {/* Ingresos (clicable) */}
+          <button onClick={() => setSelBucket(selBucket === "income" ? null : "income")} className="w-full text-left group">
+            <div className="flex justify-between text-xs mb-1">
+              <span className="text-navy-300 group-hover:text-white flex items-center gap-1">
+                Ingresos <span className="text-[9px] text-navy-500">{selBucket === "income" ? "▲" : "▼"}</span>
+              </span>
+              <span className="text-green-400 font-medium">{fmt(lineIncome)}</span>
+            </div>
+            <div className="h-3.5 bg-navy-900 rounded-full overflow-hidden mb-3">
+              <div className="h-full bg-green-500 rounded-full transition-opacity"
+                style={{ width: `${(lineIncome / lineMax) * 100}%`, opacity: selBucket && selBucket !== "income" ? 0.4 : 1 }} />
+            </div>
+          </button>
 
-          {/* Salidas (anclado vs gasto fijo/variable) */}
+          {/* Salidas (anclado vs gasto fijo/variable) — segmentos clicables */}
           <div className="flex justify-between text-xs mb-1">
             <span className="text-navy-300">Salidas</span>
             <span className="text-white font-medium">{fmt(lineOutflow)}</span>
@@ -1254,24 +1283,68 @@ export default function Budgets() {
           <div className="h-3.5 bg-navy-900 rounded-full overflow-hidden">
             <div className="h-full flex" style={{ width: `${(lineOutflow / lineMax) * 100}%` }}>
               {salidaBuckets.map((b) => (
-                <div key={b.key} className="h-full"
-                  style={{ flexGrow: b.total, flexBasis: 0, background: b.color }}
+                <button key={b.key} onClick={() => setSelBucket(selBucket === b.key ? null : b.key)}
+                  className="h-full transition-opacity hover:opacity-100"
+                  style={{ flexGrow: b.total, flexBasis: 0, background: b.color,
+                    opacity: selBucket && selBucket !== b.key ? 0.4 : 1 }}
                   title={`${b.label}: ${fmt(b.total)} (${Math.round(b.pct)}%)`} />
               ))}
             </div>
           </div>
 
-          {/* Leyenda (% sobre salidas) */}
-          <div className="flex flex-wrap gap-x-5 gap-y-1.5 mt-3 text-xs">
+          {/* Leyenda clicable (% sobre salidas) */}
+          <div className="flex flex-wrap gap-x-4 gap-y-1.5 mt-3 text-xs">
             {salidaBuckets.map((b) => (
-              <div key={b.key} className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-sm" style={{ background: b.color }} />
-                <span className="text-navy-200">{b.label}</span>
+              <button key={b.key} onClick={() => setSelBucket(selBucket === b.key ? null : b.key)}
+                className={`flex items-center gap-1.5 rounded px-1 -mx-1 transition ${selBucket === b.key ? "bg-navy-700" : "hover:bg-navy-700/40"}`}>
+                <span className="w-2.5 h-2.5 rounded-sm" style={{ background: b.color, opacity: selBucket && selBucket !== b.key ? 0.4 : 1 }} />
+                <span className={selBucket === b.key ? "text-white" : "text-navy-200"}>{b.label}</span>
                 <span className="text-white font-medium">{fmt(b.total)}</span>
                 <span className="text-navy-500">· {Math.round(b.pct)}%</span>
-              </div>
+              </button>
             ))}
           </div>
+
+          {/* Detalle por categoría del segmento tocado */}
+          {selBucket && selMeta && (() => {
+            const { total, cats } = bucketCats(selBucket);
+            return (
+              <div className="mt-4 pt-3 border-t border-navy-700">
+                <div className="flex items-center justify-between mb-2">
+                  <p className="text-xs font-medium flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-sm" style={{ background: selMeta.color }} />
+                    <span className="text-navy-100">{selMeta.label}</span>
+                    <span className="text-navy-500">· {fmt(total)} · {cats.length} categoría{cats.length !== 1 ? "s" : ""}</span>
+                  </p>
+                  <button onClick={() => setSelBucket(null)} className="text-navy-500 hover:text-white text-xs">✕</button>
+                </div>
+                {cats.length === 0 ? (
+                  <p className="text-navy-500 text-xs py-2 text-center">Sin líneas en este grupo</p>
+                ) : (
+                  <>
+                    {/* Una barra por segmentos: cada categoría, proporcional y con su color */}
+                    <div className="h-4 bg-navy-900 rounded-full overflow-hidden flex">
+                      {cats.map((c) => (
+                        <div key={c.category_id} className="h-full"
+                          style={{ flexGrow: c.total, flexBasis: 0, background: c.cat?.color || "#64748b" }}
+                          title={`${c.cat ? c.cat.label : "Sin categoría"}: ${fmt(c.total)} (${Math.round(c.pct)}%)`} />
+                      ))}
+                    </div>
+                    <div className="flex flex-wrap gap-x-4 gap-y-1.5 mt-3 text-xs">
+                      {cats.map((c) => (
+                        <div key={c.category_id} className="flex items-center gap-1.5">
+                          <span className="w-2.5 h-2.5 rounded-sm" style={{ background: c.cat?.color || "#64748b" }} />
+                          <span className="text-navy-200">{c.cat ? `${c.cat.icon} ${c.cat.label}` : "Sin categoría"}</span>
+                          <span className="text-white font-medium">{fmt(c.total)}</span>
+                          <span className="text-navy-500">· {Math.round(c.pct)}%</span>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })()}
         </div>
       )}
 
