@@ -135,6 +135,7 @@ export default function InvestmentEntry() {
     setEditForm({
       date: o.op_date, ticker: o.ticker, side: o.shares < 0 ? "sell" : "buy",
       amount: String(Math.abs(o.amount)), shares: String(Math.abs(o.shares)), fee: String(o.fee || 0),
+      platform_id: o.platform_id || platformId, wallet_id: o.wallet_id || walletId,
     });
   };
   const cancelEdit = () => { setEditId(null); setEditForm(null); };
@@ -148,6 +149,7 @@ export default function InvestmentEntry() {
         op_date: editForm.date, ticker: editForm.ticker,
         amount: sign * num(editForm.amount), shares: sign * num(editForm.shares),
         fee: num(editForm.fee) || 0,
+        platform_id: editForm.platform_id, wallet_id: editForm.wallet_id,
       });
       cancelEdit();
       loadHistory();
@@ -376,7 +378,7 @@ export default function InvestmentEntry() {
                     if (editing) {
                       const ef = editForm;
                       const set = (patch) => setEditForm((p) => ({ ...p, ...patch }));
-                      return (
+                      return [
                         <tr key={o.id} className="border-b border-navy-700/40 bg-navy-900/40">
                           <td className="px-3 py-1.5">
                             <input type="date" value={ef.date} onChange={(e) => set({ date: e.target.value })}
@@ -420,8 +422,36 @@ export default function InvestmentEntry() {
                             <button onClick={cancelEdit} disabled={rowBusy} title="Cancelar"
                               className="text-navy-400 hover:text-white px-1.5">×</button>
                           </td>
-                        </tr>
-                      );
+                        </tr>,
+                        /* Cartera y plataforma van aparte: no son columnas de la tabla y
+                           cambiarlas saca la operación de esta vista (filtrada por ambas) */
+                        <tr key={`${o.id}-dest`} className="border-b border-navy-700/40 bg-navy-900/40">
+                          <td colSpan={7} className="px-3 pb-2">
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs">
+                              <span className="flex items-center gap-2">
+                                <span className="text-navy-400">Cartera</span>
+                                <select value={ef.wallet_id} onChange={(e) => set({ wallet_id: e.target.value })}
+                                  className="bg-navy-900 border border-navy-700 rounded px-2 py-1 text-white">
+                                  {cat.wallets.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+                                </select>
+                              </span>
+                              <span className="flex items-center gap-2">
+                                <span className="text-navy-400">Plataforma</span>
+                                <select value={ef.platform_id} onChange={(e) => set({ platform_id: e.target.value })}
+                                  className="bg-navy-900 border border-navy-700 rounded px-2 py-1 text-white">
+                                  {cat.platforms.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                                </select>
+                              </span>
+                              {(ef.platform_id !== platformId || ef.wallet_id !== walletId) && (
+                                <span className="text-champagne">
+                                  ↪ se moverá a {cat.wallets.find((w) => w.id === ef.wallet_id)?.name}
+                                  {" · "}{cat.platforms.find((p) => p.id === ef.platform_id)?.name} y dejará de verse aquí
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                        </tr>,
+                      ];
                     }
                     return (
                       <tr key={o.id} className="border-b border-navy-700/40 hover:bg-navy-700/20">
