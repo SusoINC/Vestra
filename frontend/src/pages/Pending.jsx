@@ -133,19 +133,26 @@ function SplitModal({ tx, catalogues, onClose, onSaved }) {
 }
 
 // ── Fila inline (memoizada para no re-renderizar todas al teclear) ──────────────
-const PendingRow = memo(function PendingRow({ tx, val, catalogues, onChange, onSplit, onDelete }) {
+const PendingRow = memo(function PendingRow({ tx, val, catalogues, onChange, onConfirm, onSplit, onDelete }) {
   const subcatOptions = (catalogues.subcategories || [])
     .filter((s) => s.category_id === val.category_id);
   const isTransfer = val.type_id === "T03";
   const complete = isTransfer || (val.type_id && val.class_id && val.category_id);
   const hasSug = tx.suggestion && (tx.suggestion.type_id || tx.suggestion.category_id);
+  // Una fila solo se guarda si está completa Y revisada por el usuario
+  const confirmed = Boolean(val.confirmed && complete);
 
   return (
-    <tr className={`border-b border-navy-700/50 ${complete ? "bg-green-900/10" : "hover:bg-navy-700/20"}`}>
+    <tr className={`border-b border-navy-700/50 ${
+      confirmed ? "bg-green-900/10" : complete ? "opacity-60 hover:opacity-100 transition-opacity" : "hover:bg-navy-700/20"}`}>
       <td className="px-2 py-2 text-navy-400 whitespace-nowrap text-xs align-middle">{tx.op_date}</td>
       <td className="px-2 py-2 align-middle max-w-[16rem]">
         <p className="text-white text-xs line-clamp-1">{tx.description}</p>
-        {hasSug && <span className="text-gold-400/70 text-[10px]">✦ sugerencia ING</span>}
+        {confirmed
+          ? <span className="text-green-400/80 text-[10px]">✓ revisado</span>
+          : hasSug
+            ? <span className="text-gold-400/70 text-[10px]">✦ sugerencia ING · sin revisar</span>
+            : null}
       </td>
       <td className={`px-2 py-2 text-right font-semibold whitespace-nowrap text-xs align-middle
         ${tx.amount >= 0 ? "text-green-400" : "text-red-400"}`}>
@@ -201,6 +208,14 @@ const PendingRow = memo(function PendingRow({ tx, val, catalogues, onChange, onS
       </td>
       {/* Acciones */}
       <td className="px-2 py-2 text-right whitespace-nowrap align-middle">
+        <button onClick={() => onConfirm(tx.id, !confirmed)} disabled={!complete}
+          title={!complete ? "Faltan datos" : confirmed ? "Quitar revisión" : "Dar por buena"}
+          className={`px-2 py-1 text-xs rounded transition mr-1 font-semibold disabled:opacity-25 ${
+            confirmed
+              ? "bg-green-500/20 text-green-300 hover:bg-green-500/30"
+              : "bg-champagne/20 text-champagne hover:bg-champagne/35"}`}>
+          ✓
+        </button>
         <button onClick={() => onSplit(tx)}
           className="px-2 py-1 text-xs bg-navy-700 hover:bg-navy-600 text-navy-300 rounded transition mr-1">
           Split
@@ -211,6 +226,8 @@ const PendingRow = memo(function PendingRow({ tx, val, catalogues, onChange, onS
     </tr>
   );
 });
+
+const isComplete = (v) => v.type_id === "T03" || !!(v.type_id && v.class_id && v.category_id);
 
 // ── Main Page ─────────────────────────────────────────────────────────────────
 export default function Pending() {
@@ -233,6 +250,8 @@ export default function Pending() {
         subcategory_label: "",
         company: (tx.company && tx.company !== ".") ? tx.company : "",
         comment: tx.comment || "",
+        // Nada se guarda hasta que el usuario lo revisa: confirmar con ✓ o editando
+        confirmed: false,
       };
     });
     return r;
@@ -256,8 +275,18 @@ export default function Pending() {
 
   useEffect(() => { load(); }, [load]);
 
+  // Editar un campo cuenta como revisión: quien corrige, ya ha mirado la fila
   const onChange = useCallback((id, patch) => {
-    setRows((r) => ({ ...r, [id]: { ...r[id], ...patch } }));
+    setRows((r) => ({ ...r, [id]: { ...r[id], ...patch, confirmed: true } }));
+  }, []);
+
+  const onConfirm = useCallback((id, value) => {
+    setRows((r) => ({ ...r, [id]: { ...r[id], confirmed: value } }));
+  }, []);
+
+  const confirmAll = useCallback(() => {
+    setRows((r) => Object.fromEntries(
+      Object.entries(r).map(([id, v]) => [id, { ...v, confirmed: v.confirmed || isComplete(v) }])));
   }, []);
 
   const onDelete = useCallback(async (id) => {
@@ -269,14 +298,17 @@ export default function Pending() {
 
   const onSplit = useCallback((tx) => setSplitTx(tx), []);
 
-  // Lista para guardar: transferencia (T03) basta con el tipo; resto requiere todo
-  const isReady = (v) => v.type_id === "T03" || (v.type_id && v.class_id && v.category_id);
-  const readyCount = Object.values(rows).filter(isReady).length;
+  // Completa: transferencia (T03) basta con el tipo; el resto requiere todo.
+  // Lista para guardar: además, revisada por el usuario.
+  const isReady = (v) => isComplete(v) && v.confirmed;
+  const vals = Object.values(rows);
+  const readyCount = vals.filter(isReady).length;
+  const unreviewedCount = vals.filter((v) => isComplete(v) && !v.confirmed).length;
 
   const saveAll = async () => {
     const items = Object.entries(rows)
       .filter(([, v]) => isReady(v))
-      .map(([id, v]) => ({ id, ...v }));
+      .map(([id, { confirmed, ...v }]) => ({ id, ...v }));
     if (!items.length) return;
     setSaving(true);
     try {
@@ -303,7 +335,8 @@ export default function Pending() {
       <div className="mb-5">
         <h1 className="text-2xl font-semibold">Por categorizar</h1>
         <p className="text-navy-400 text-sm mt-0.5">
-          {pending.length} pendiente{pending.length !== 1 ? "s" : ""} · rellena en línea y guarda todo de golpe
+          {pending.length} pendiente{pending.length !== 1 ? "s" : ""} · las sugerencias no se guardan hasta que las revisas:
+          pulsa <span className="text-champagne">✓</span> para darlas por buenas, o edita cualquier campo
         </p>
       </div>
 
@@ -332,7 +365,7 @@ export default function Pending() {
             <tbody>
               {pending.map((tx) => (
                 <PendingRow key={tx.id} tx={tx} val={rows[tx.id]} catalogues={catalogues}
-                  onChange={onChange} onSplit={onSplit} onDelete={onDelete} />
+                  onChange={onChange} onConfirm={onConfirm} onSplit={onSplit} onDelete={onDelete} />
               ))}
             </tbody>
           </table>
@@ -341,14 +374,26 @@ export default function Pending() {
 
       {/* Barra de guardado fija abajo */}
       {pending.length > 0 && (
-        <div className="fixed bottom-0 left-56 right-0 bg-navy-900/95 backdrop-blur border-t border-navy-700 px-6 py-3 flex items-center justify-between z-30">
-          <span className="text-navy-300 text-sm">
-            {readyCount} de {pending.length} listas para guardar
+        <div className="fixed bottom-0 left-56 right-0 bg-navy-900/95 backdrop-blur border-t border-navy-700 px-6 py-3 flex flex-wrap items-center justify-between gap-3 z-30">
+          <span className="text-sm flex items-center gap-3">
+            <span className="text-green-400">✓ {readyCount} revisada{readyCount !== 1 ? "s" : ""}</span>
+            {unreviewedCount > 0 && (
+              <span className="text-gold-400/90">✦ {unreviewedCount} sugerida{unreviewedCount !== 1 ? "s" : ""} sin revisar</span>
+            )}
+            <span className="text-navy-500">de {pending.length}</span>
           </span>
-          <button onClick={saveAll} disabled={saving || readyCount === 0}
-            className="bg-champagne hover:bg-champagne-light text-[#0a1020] font-semibold rounded-lg px-6 py-2 text-sm transition disabled:opacity-50">
-            {saving ? "Guardando…" : `Guardar ${readyCount} categorizados`}
-          </button>
+          <span className="flex items-center gap-2">
+            {unreviewedCount > 0 && (
+              <button onClick={confirmAll}
+                className="border border-champagne/50 text-champagne hover:bg-champagne/10 rounded-lg px-4 py-2 text-sm transition">
+                Dar por buenas las {unreviewedCount} sugerencias
+              </button>
+            )}
+            <button onClick={saveAll} disabled={saving || readyCount === 0}
+              className="bg-champagne hover:bg-champagne-light text-[#0a1020] font-semibold rounded-lg px-6 py-2 text-sm transition disabled:opacity-50">
+              {saving ? "Guardando…" : `Guardar ${readyCount} revisada${readyCount !== 1 ? "s" : ""}`}
+            </button>
+          </span>
         </div>
       )}
 
