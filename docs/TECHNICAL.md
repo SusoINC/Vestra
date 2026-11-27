@@ -1,57 +1,59 @@
 # Vestra — Documentación Técnica y de Uso
 
-> **Versión:** 0.3a · **Actualizado:** junio 2026  
-> Documento vivo — se actualiza con cada deliverable completado.
+> **Versión:** 0.9 · **Actualizado:** noviembre 2026  
+> Documento vivo — refleja el estado real en producción (migración `0012`).
 
 ---
 
 ## 1. Qué es Vestra
 
-Aplicación web personal para gestionar:
-- **Finanzas** — cuentas bancarias, movimientos, categorización, presupuestos
-- **Inversiones** — carteras (wallets), operaciones bursátiles, precios de mercado
-- **Vehículos** — mantenimiento, repostajes, alertas, proyectos de restauración
-- **Proyectos DIY** — tareas, materiales, presupuesto
+Aplicación web personal (PWA instalable con diseño responsive móvil/escritorio y tema claro/oscuro/sistema) para gestionar:
+- **Finanzas** — cuentas bancarias, importación ING, cola de categorización con revisión explícita, splits, subcategorías, dashboard con mapa de calor y presupuestos avanzados
+- **Préstamos e hipotecas** — cuadros de amortización (fijo, variable, mixto), histórico y escenarios de Euríbor, simulador de amortización anticipada y devengo `months` / `act365`
+- **Inversiones** — carteras, plataformas, operaciones (compra/venta/dividendo/oro físico), análisis por símbolo, proyección mensual y precios diarios de mercado
+- **Vehículos** — repostajes con cálculo de consumo l/100km, valoraciones de mercado con comparables e histórico, y catálogo de mantenimientos con vencimientos y alertas
+- **Proyectos DIY** *(pendiente #6)* — tareas, materiales, presupuesto y adjuntos
 
-Acceso: **http://192.168.1.112** (red local)
+Acceso en red local: **http://192.168.1.112**
 
 ---
 
-## 2. Arquitectura
+## 2. Arquitectura e Infraestructura
 
 ```
 Tu Mac (código fuente)
     │
-    ├── /backend   Flask API REST
-    └── /frontend  React SPA
+    ├── /backend   Flask 3 API REST
+    └── /frontend  React 18 SPA (Vite)
          │
-         └── rsync → VestraApp (192.168.1.112)
-                          │
-                          ├── Nginx :80 → sirve frontend (dist/)
-                          ├── Gunicorn :5000 → Flask API
-                          └── ──────────────────────────────
-                                         │ SQL
-                              VestraDB (192.168.1.111)
-                                PostgreSQL 17 · DB: vestra
+         └── ./deploy.sh (rsync + ssh) → VestraApp (192.168.1.112)
+                                              │
+                                              ├── Nginx :80 → sirve frontend (dist/)
+                                              ├── Gunicorn :5000 → Flask API
+                                              ├── Cron → fetch_prices.sh (22:15 diario)
+                                              ├── Cron → fetch_euribor.py (06:00 día 3)
+                                              └── ──────────────────────────────
+                                                              │ SQL
+                                                   VestraDB (192.168.1.111)
+                                                     PostgreSQL 17 · DB: vestra
 ```
 
-### Infraestructura
+### Infraestructura Proxmox
 | Componente | Detalle |
 |---|---|
-| VestraDB | LXC Proxmox · 192.168.1.111 · PostgreSQL 17 |
-| VestraApp | LXC Proxmox · 192.168.1.112 · Python 3.13 · Nginx 1.26 |
-| Repo | github.com/SusoINC/Vestra |
-| Deploy | `./deploy.sh [backend\|frontend\|all]` |
+| `VestraDB` (`ssh vestradb`) | LXC Proxmox · `192.168.1.111` · PostgreSQL 17 · DB `vestra` |
+| `VestraApp` (`ssh vestraapp`) | LXC Proxmox · `192.168.1.112` · Python 3.13 · Node 20 · Gunicorn · Nginx |
+| Repositorio | `github.com/SusoINC/Vestra` |
+| Despliegue | `./deploy.sh [backend\|frontend\|all]` |
 
 ### Stack técnico
 | Capa | Tecnología |
 |---|---|
-| Backend | Python 3.13 · Flask · SQLAlchemy 2.x · Alembic |
-| Auth | JWT (access 15min + refresh 30 días) · bcrypt |
-| Import | pandas + xlrd (Excel ING) |
-| Frontend | React 18 · Vite · Tailwind CSS v3 · Zustand · React Hook Form + Zod |
-| Charts | Recharts (pendiente #3b) |
-| PDF | WeasyPrint (pendiente #8) |
+| Backend | Python 3.13 · Flask 3.1 · SQLAlchemy 2.0 · Alembic / Flask-Migrate · Gunicorn |
+| Auth | JWT (`flask-jwt-extended`, access 15 min + refresh 30 días) · `bcrypt` |
+| Import & Mercado | `pandas` + `xlrd` / `openpyxl` · `yfinance` · ECB Data Portal API |
+| Frontend | React 18 · Vite 5 · React Router v6 · Tailwind CSS v3 · Zustand · React Hook Form + Zod · Recharts |
+| PDF | WeasyPrint *(dependencias instaladas, módulo #8 pendiente)* |
 
 ---
 
@@ -59,316 +61,187 @@ Tu Mac (código fuente)
 
 ```
 Vestra/
-├── CLAUDE.md               ← contexto para Claude Code (no tocar)
-├── deploy.sh               ← script de despliegue
+├── CLAUDE.md                 ← contexto y reglas del proyecto (fuente única de verdad)
+├── AGENTS.md                 ← enlace para Antigravity (@[Vestra context](CLAUDE.md))
+├── deploy.sh                 ← despliegue backend/frontend a VestraApp
 ├── docs/
-│   └── TECHNICAL.md        ← este documento
+│   └── TECHNICAL.md          ← este documento
 ├── backend/
 │   ├── app/
-│   │   ├── __init__.py     ← create_app() factory
-│   │   ├── config.py       ← DevelopmentConfig / ProductionConfig
-│   │   ├── extensions.py   ← db, jwt, scheduler (instancias únicas)
+│   │   ├── __init__.py       ← create_app() factory + JWT + error handlers
+│   │   ├── config.py         ← DevelopmentConfig / ProductionConfig
+│   │   ├── extensions.py     ← db, jwt, migrate, scheduler
 │   │   ├── models/
-│   │   │   ├── user.py
-│   │   │   ├── finance.py  ← Account, Transaction, Tx*, Budget, RecurringRule
-│   │   │   ├── investment.py ← Wallet, Symbol, MarketPrice, WalletTransaction
-│   │   │   ├── vehicle.py  ← Vehicle, FuelLog, ServiceRecord, …
-│   │   │   └── project.py  ← DiyProject, DiyTask, Attachment
+│   │   │   ├── user.py       ← User
+│   │   │   ├── finance.py    ← Account, Transaction, Tx*, Budget, RecurringRule, Loan, EuriborRate
+│   │   │   ├── investment.py ← Wallet, Platform, Symbol, MarketPrice, WalletTransaction
+│   │   │   ├── vehicle.py    ← Vehicle, VehicleValuation, FuelLog, MaintenanceType, ServiceRecord, …
+│   │   │   └── project.py    ← DiyProject, DiyTask, Attachment
 │   │   ├── api/
-│   │   │   ├── auth/       ← register, login, refresh, me, logout
-│   │   │   └── finance/    ← accounts, transactions, import, pending, split
+│   │   │   ├── __init__.py   ← registro blueprints /api/v1/*
+│   │   │   ├── auth/         ← /api/v1/auth
+│   │   │   ├── finance/      ← /api/v1/finance (cuentas, tx, import, budgets, dashboard)
+│   │   │   ├── loan/         ← /api/v1/loans (préstamos, simulador, Euríbor)
+│   │   │   ├── investment/   ← /api/v1/investments (portfolio, operaciones, símbolos, proyección)
+│   │   │   ├── vehicle/      ← /api/v1/vehicles (vehículos, repostajes, mantenimiento, valoraciones)
+│   │   │   └── project/      ← /api/v1/projects (pendiente #6)
 │   │   ├── services/
 │   │   │   ├── auth_service.py
 │   │   │   ├── finance_service.py
-│   │   │   └── import_service.py
-│   │   └── utils/
-│   │       └── responses.py ← ok(), created(), error()
-│   ├── migrations/
-│   │   └── versions/
-│   │       ├── 0001_initial_schema.py    ← 26 tablas
-│   │       ├── 0002_seed_and_nullable.py ← catálogos + nullable type/class
-│   │       ├── 0003_suggestion_fields.py ← campos de sugerencia ING
-│   │       ├── 0004_deprecated_flag.py   ← flag deprecated (históricos)
-│   │       └── 0005_subcategories.py     ← tx_subcategory + subcategory_id
+│   │   │   ├── import_service.py
+│   │   │   ├── budget_service.py
+│   │   │   ├── dashboard_service.py
+│   │   │   ├── loan_service.py
+│   │   │   ├── investment_service.py
+│   │   │   ├── vehicle_service.py
+│   │   │   └── maintenance_service.py
+│   │   ├── tasks/            ← hooks APScheduler (futuro sync bancario)
+│   │   └── utils/responses.py
+│   ├── migrations/versions/  ← 0001 a 0012 (head actual: 0012)
 │   ├── scripts/
+│   │   ├── fetch_prices.py        ← precios de mercado (cron diario 22:15)
+│   │   ├── fetch_euribor.py       ← Euríbor 1Y desde BCE (cron mensual día 3)
+│   │   ├── import_fuel_excel.py   ← importación histórica de repostajes desde Excel
 │   │   ├── migrate_legacy.py      ← migración one-shot desde MariaDB legacy
-│   │   └── seed_subcategories.py  ← catálogo de subcategorías + backfill
+│   │   └── seed_subcategories.py  ← población inicial de subcategorías
 │   ├── requirements.txt
-│   ├── run.py
-│   └── .env.example
+│   └── run.py
 └── frontend/
+    ├── public/               ← iconos PWA + manifest.webmanifest
     └── src/
-        ├── api/            ← auth.js, finance.js, client.js (Axios)
-        ├── components/     ← Sidebar.jsx, ProtectedRoute.jsx
-        ├── layouts/        ← AppLayout.jsx (sidebar + topbar)
+        ├── api/              ← client.js, auth.js, finance.js, loan.js, investment.js, vehicle.js, project.js
+        ├── components/       ← Sidebar, BottomNav, ProtectedRoute, MultiCategorySelect, charts/{CalendarHeatmap,Gauge}
+        ├── layouts/          ← AppLayout.jsx (sidebar desktop + bottom nav móvil + toggle tema)
         ├── pages/
         │   ├── Login.jsx, Register.jsx
-        │   ├── Dashboard.jsx
-        │   ├── Accounts.jsx
-        │   ├── Import.jsx
-        │   ├── Pending.jsx         ← cola de categorización
-        │   ├── EditTransactions.jsx ← búsqueda + edición completa
-        │   └── Transactions.jsx    ← listado categorizadas
-        └── store/
-            ├── authStore.js
-            └── financeStore.js     ← pendingCount compartido
+        │   ├── Dashboard.jsx              ← resumen anual, balance, ahorro y mapa de calor mensual
+        │   ├── Accounts.jsx, Import.jsx
+        │   ├── Pending.jsx                ← categorización inline con revisión explícita
+        │   ├── Transactions.jsx, EditTransactions.jsx
+        │   ├── Budgets.jsx                ← Análisis mes, Líneas, Ritmo y matriz anual
+        │   ├── Loans.jsx, LoanDetail.jsx, EuriborHistory.jsx
+        │   ├── Investments.jsx, InvestmentEntry.jsx, SymbolAnalysis.jsx
+        │   └── Vehicles.jsx, VehicleDetail.jsx
+        └── store/            ← authStore.js, financeStore.js, themeStore.js
 ```
 
 ---
 
-## 4. Base de datos
+## 4. Base de datos (PostgreSQL 17 · 29 tablas)
 
-### Esquema (PostgreSQL 17 · DB: vestra)
-
-#### Módulo Finance (implementado)
-
-| Tabla | Descripción |
-|---|---|
-| `users` | Usuarios de la app |
-| `accounts` | Cuentas bancarias (IBAN, tipo, saldo) |
-| `bank_connections` | Sesiones Nordigen/GoCardless |
-| `tx_type` | Catálogo: T01=Ingreso, T02=Gasto, T03=Transferencia, T04=Inversión, T05=Deuda |
-| `tx_class` | Catálogo: C01=Fijo, C02=Variable, C03=Especial, C04=Deuda |
-| `tx_category` | 35 categorías (Salary, Car, Home, Groceries, Restaurant…) |
-| `tx_subcategory` | Subcategorías por usuario y categoría (Car → Gasoil, Parking…) |
-| `transactions` | Movimientos bancarios — ver flujo de estados abajo |
-| `recurring_rules` | Reglas de recurrencia |
-| `budgets` | Presupuestos por categoría y mes |
-
-#### Módulo Investment (modelos creados, endpoints pendientes)
-`wallets`, `platforms`, `symbols`, `wallet_transactions`, `market_prices`
-
-#### Módulo Vehicles (modelos creados, endpoints pendientes)
-`vehicles`, `fuel_logs`, `maintenance_types`, `service_records`, `maintenance_alerts`, `restoration_projects`, `restoration_tasks`, `parts`
-
-#### Módulo Projects (modelos creados, endpoints pendientes)
-`diy_projects`, `diy_tasks`, `attachments`
+| Módulo | Tablas | Estado |
+|---|---|---|
+| Core | `users` | ✅ Activo |
+| Finanzas | `accounts`, `bank_connections`, `tx_type`, `tx_class`, `tx_category`, `tx_subcategory`, `transactions`, `recurring_rules`, `budgets` | ✅ Activo (`bank_connections` en #7) |
+| Préstamos | `loans`, `euribor_rates` | ✅ Activo |
+| Inversiones | `wallets`, `platforms`, `symbols`, `wallet_transactions`, `market_prices` | ✅ Activo |
+| Vehículos | `vehicles`, `vehicle_valuations`, `fuel_logs`, `maintenance_types`, `service_records`, `maintenance_alerts`, `restoration_projects`, `restoration_tasks`, `parts` | ✅ Activo (restauración futura) |
+| Proyectos DIY | `diy_projects`, `diy_tasks`, `attachments` | ⏳ Modelos listos (#6) |
 
 ### Flujo de estados de una transacción
 
 ```
-BANCO (Excel ING / Migración legacy / Nordigen)
+Excel ING / Migración legacy
     │
     ▼
-Transaction creada (pendiente)
-  category_id = NULL · type_id = NULL · class_id = NULL
-  suggested_*_id = X        ← sugerencia ING, nunca auto-aplicada
+Pendiente (category_id=NULL, type_id=NULL, class_id=NULL; suggested_*_id guardado)
     │
-    ├── [Categorizar] → categoría real → CATEGORIZADO
-    ├── [Transferencia] → type_id='T03' sin categoría → TRANSFERENCIA (= hecho)
-    ├── [Split] → padre is_split=True (oculto) + hijos categorizados
-    └── (viejo, pre-2026, sin tocar) → deprecated=TRUE → HISTÓRICO (fuera de cola)
+    ├── [Revisar ✓ / Editar → Guardar] → CATEGORIZADO (category_id IS NOT NULL)
+    ├── [Tipo T03] → TRANSFERENCIA (hecho sin categoría)
+    ├── [Split] → padre is_split=True (oculto) + hijos categorizados (máx. 2 niveles)
+    └── [Pre-2026 sin tocar] → HISTÓRICO (deprecated=TRUE, fuera de cola)
 ```
 
-**Los 4 estados (mutuamente excluyentes):**
-
-| Estado | Condición | En cola de categorizar |
-|---|---|---|
-| Categorizado | `category_id IS NOT NULL` | No |
-| Transferencia | `type_id = 'T03'` | No (no necesita categoría) |
-| Histórico | `deprecated = TRUE` | No (excluido a propósito) |
-| Pendiente | sin categoría, no T03, no deprecated | **Sí** |
-
-- Categorizar un histórico (categoría o T03) limpia `deprecated` → sale del tab Históricos.
-- **Reporting:** `WHERE is_split=FALSE AND (category_id IS NOT NULL OR type_id='T03')`
+* **Reporting:** siempre filtra `WHERE is_split=FALSE AND (category_id IS NOT NULL OR type_id='T03')`.
+* **Catálogo `tx_type`:** `T01` Ingreso · `T02` Gasto · `T03` Transferencia · `T04` Inversión · `T05` Deuda · `T06` Ahorro.
 
 ---
 
-## 5. API REST
+## 5. API REST (`/api/v1/`)
 
-### Base URL
-`http://192.168.1.112/api/v1/`
-
-### Formato de respuesta
+Formato estándar de respuesta:
 ```json
-// Éxito
-{ "data": { ... }, "meta": { "total": 100, "page": 1 }, "error": null }
-
-// Error
-{ "data": null, "meta": null, "error": { "code": "INVALID_CREDENTIALS", "message": "..." } }
+{ "data": { ... }, "meta": { ... }, "error": null }
+{ "data": null, "meta": null, "error": { "code": "...", "message": "..." } }
 ```
 
-### Autenticación
-Header: `Authorization: Bearer <access_token>`  
-El token de acceso caduca en 15 minutos. El interceptor de Axios lo renueva automáticamente usando el refresh token (30 días).
+### Auth (`/api/v1/auth`)
+* `POST /register` · `POST /login` · `POST /refresh` · `GET /me` · `POST /logout`
 
-### Endpoints implementados
+### Finance (`/api/v1/finance`)
+* **Catálogos y cuentas:** `GET /catalogues` · `GET/POST /accounts` · `PUT/DELETE /accounts/:id`
+* **Importación:** `POST /import/excel` (multipart `file`, `.xls` ING, deduplicación por MD5 incluyendo saldo)
+* **Transacciones:** `GET /transactions` · `GET /transactions/all` · `GET /transactions/pending` · `PUT /transactions/:id/categorize` · `POST /transactions/categorize-bulk` · `PUT /transactions/:id` · `POST /transactions/:id/split` · `POST /transactions/:id/unsplit` · `DELETE /transactions/:id`
+* **Presupuestos y dashboard:** `GET/POST /budgets` · `PUT/DELETE /budgets/:id` · `GET /budgets/comparison` · `GET /budgets/annual` · `GET /budgets/category-timeline` · `GET /dashboard`
 
-#### Auth (`/api/v1/auth/`)
-| Método | Ruta | Descripción |
-|---|---|---|
-| POST | `/register` | Registrar usuario nuevo |
-| POST | `/login` | Login → devuelve access_token + refresh_token |
-| POST | `/refresh` | Renovar access_token (usar refresh_token como Bearer) |
-| GET | `/me` | Datos del usuario autenticado |
-| POST | `/logout` | Cerrar sesión (el cliente descarta los tokens) |
+### Loans (`/api/v1/loans`)
+* `GET/POST /` · `GET/PUT/DELETE /:id` (`?scenario=...`) · `GET /:id/simulate` (`amount`, `mode=plazo|cuota`, `return`) · `GET /euribor/history`
 
-#### Finance (`/api/v1/finance/`)
-| Método | Ruta | Descripción |
-|---|---|---|
-| GET | `/catalogues` | Tipos, clases, categorías, subcategorías y empresas (autocompletar) |
-| GET | `/accounts` | Lista de cuentas |
-| POST | `/accounts` | Crear cuenta |
-| PUT | `/accounts/:id` | Editar cuenta |
-| DELETE | `/accounts/:id` | Eliminar cuenta (soft delete) |
-| POST | `/import/excel` | Importar fichero .xls de ING (multipart/form-data, campo "file") |
-| GET | `/transactions` | Transacciones categorizadas (filtros: account_id, type_id, category_id, date_from, date_to, page) |
-| GET | `/transactions/all` | Todas las transacciones (filtros + q=búsqueda, status=all/pending/categorized/deprecated/active) |
-| GET | `/transactions/pending` | Cola de pendientes |
-| PUT | `/transactions/:id/categorize` | Categorizar transacción |
-| PUT | `/transactions/:id` | Edición completa |
-| POST | `/transactions/:id/split` | Dividir en N splits |
-| POST | `/transactions/:id/unsplit` | Fusionar splits → vuelve a pendiente |
-| DELETE | `/transactions/:id` | Eliminar |
+### Investments (`/api/v1/investments`)
+* **Resumen y análisis:** `GET /catalogues` · `GET /portfolio` · `GET /portfolio/timeseries` · `GET /projection` · `GET /wallets/summary` · `GET /platforms/summary` · `GET /types/summary` · `GET /symbols/:ticker`
+* **Operaciones:** `GET/POST /operations` · `POST /operations/bulk` · `PUT/DELETE /operations/:id`
+
+### Vehicles (`/api/v1/vehicles`)
+* **Vehículos:** `GET/POST /` · `GET/PUT/DELETE /:id`
+* **Repostajes:** `GET/POST /:id/fuel` · `PUT/DELETE /fuel/:log_id`
+* **Valoraciones:** `GET/POST /:id/valuations` · `GET /:id/valuations/estimate` · `DELETE /valuations/:valuation_id`
+* **Mantenimiento:** `GET/POST /maintenance/types` · `GET /maintenance/alerts` · `GET /:id/maintenance` · `GET/POST /:id/services` · `DELETE /services/:record_id` · `POST /:id/maintenance/:type_id/dismiss`
 
 ---
 
-## 6. Cómo usar la app
+## 6. Guía rápida de uso por módulo
 
-### 6.1 Primer acceso
-1. Ve a `http://192.168.1.112`
-2. Regístrate con tu email y una contraseña (mínimo 8 caracteres)
-3. El sistema te lleva al dashboard
-
-### 6.2 Importar movimientos bancarios (ING)
-1. En ING Online: **Mis productos → tu cuenta → Ver movimientos → Exportar** (formato .xls)
-2. En Vestra: **Importar** en el menú lateral
-3. Arrastra el fichero o haz clic para seleccionar
-4. El sistema:
-   - Detecta el IBAN del fichero y crea/enlaza la cuenta automáticamente
-   - Importa todos los movimientos como **pendientes**
-   - Guarda la sugerencia de categoría de ING (no la aplica automáticamente)
-   - Muestra resumen: importados / duplicados (si reimportas el mismo fichero)
-
-**Deduplicación:** si importas el mismo fichero dos veces, la segunda vez todo sale como "duplicado" (0 importados). Los duplicados se detectan por la combinación de todos los campos ING incluyendo el saldo — dos pagos iguales el mismo día se importan correctamente porque su saldo tras el pago es diferente.
-
-### 6.3 Categorizar movimientos
-1. El badge **⏳ Por categorizar** en el menú muestra cuántos pendientes hay
-2. Haz clic en **Por categorizar**
-3. Para cada movimiento, tienes dos opciones:
-
-**Categorizar:**
-- Clic en **Categorizar**
-- Se abre el modal con tipo/clase/categoría pre-rellenados con la sugerencia ING (badge dorado **✦ Sugerencia ING**)
-- Opcional: **Subcategoría** — combobox filtrado por la categoría elegida (Car → Gasoil,
-  Parking…). Eliges una existente o escribes una nueva, que se guarda para reusar
-- **Empresa/Comercio** se autocompleta a medida que escribes (sugiere tus comercios)
-- Revisa y ajusta si es necesario
-- Clic en **Guardar** para confirmar
-
-**Split (dividir):**
-- Clic en **Split** para movimientos que corresponden a varias categorías (ej: compra en Amazon con electrónica y ropa)
-- Define N partes con su importe y categoría
-- La suma debe cuadrar con el importe total
-- Mientras haya restante sin asignar (en amarillo), no puedes guardar
-
-### 6.4 Ver y editar movimientos
-- **Transacciones** — solo los "hechos" (categorizados + transferencias), con filtros por cuenta/tipo/categoría/fecha
-- **Editar movimientos** — TODOS los movimientos
-  - Barra de búsqueda: busca en empresa, descripción y comentario
-  - Tabs: **Todos / Pendientes / Categorizados / Históricos**
-  - Botón **Editar** en cada fila: cambia cualquier campo, incluida la categorización
-  - Categorizar un **Histórico** (con categoría o marcándolo Transferencia) lo saca del
-    tab Históricos automáticamente → así limpias el histórico poco a poco
-  - Si vacías la categoría → el movimiento vuelve a estado pendiente
-  - Splits: el ▶ expande los hijos; botón **Fusionar** deshace el split
-
-### 6.5 Migración de datos legacy (one-shot, ya ejecutado)
-- Script `backend/scripts/migrate_legacy.py` importó los 6 años de la app v0 (Raspberry Pi)
-- 4.578 transacciones + inversiones + presupuestos + precios de mercado
-- Los movimientos sin categorizar anteriores a 2026 se marcaron como **Históricos**
-  (deprecated) para no saturar la cola — quedan 106 pendientes (los de 2026)
+* **Importar y categorizar:** sube el `.xls` de ING en **Importar** (re-importar el mismo fichero es idempotente). En **Por categorizar**, las sugerencias de ING aparecen atenuadas hasta que pulsas `✓`, editas algún campo (con la fila completa) o usas *"Dar por buenas las N sugerencias"*, y luego guardas en bloque.
+* **Dashboard y Presupuestos:** visión anual con ahorro separado (`T06`), mapa de calor mensual con bandas de gasto, matriz anual clicable, comparativa *Análisis mes* con drill-down, pestaña *Líneas* y *Ritmo* (estimado a fin de mes y margen).
+* **Préstamos e hipotecas:** alta con fecha de contratación, día de pago (calcula automáticamente el primer recibo posterior), tipo (`Fijo` / `Variable` / `Mixto`) y convención de devengo (`Mensual TIN/12` para hipotecas o `Días reales act/365` para crédito al consumo). Incluye histórico del Euríbor con tipo de depósito del BCE (DFR) y simulador de amortización anticipada vs inversión.
+* **Inversiones:** seguimiento multi-cartera y multi-plataforma (acciones, ETFs, cripto y oro físico en €/g), gráfico de evolución y P&L, análisis individual por símbolo y pestaña *Proyección* por escenarios mensuales.
+* **Vehículos:** registro de repostajes y consumo medio, valoración de mercado con mediana de comparables e histórico, y plan de mantenimiento mecánico/legal filtrado por combustible con alertas por fecha o kilometraje.
 
 ---
 
-## 7. Flujo de desarrollo
+## 7. Operación y desarrollo
 
-### Hacer cambios
+### Despliegue habitual
 ```bash
-# 1. Claude edita ficheros en el Mac
+# 1. Editar en el Mac local
+# 2. Desplegar en VestraApp (ejecuta pip/alembic en backend y vite build + nginx reload en frontend)
+./deploy.sh [backend|frontend|all]
 
-# 2. Desplegar backend
-rsync -az --delete -e "ssh -i ~/.ssh/vestra_lxc -o StrictHostKeyChecking=no" \
-  --exclude="__pycache__" --exclude="*.pyc" --exclude=".env" --exclude="venv/" \
-  backend/ root@192.168.1.112:/opt/vestra/backend/
-ssh vestraapp "systemctl restart vestra"
-
-# 3. Desplegar frontend (build en el servidor)
-rsync -az --delete -e "ssh -i ~/.ssh/vestra_lxc -o StrictHostKeyChecking=no" \
-  --exclude="node_modules/" --exclude="dist/" \
-  frontend/ root@192.168.1.112:/opt/vestra/frontend-src/
-ssh vestraapp "cd /opt/vestra/frontend-src && npm run build && \
-  rsync -a --delete dist/ /opt/vestra/frontend/ && systemctl reload nginx"
-
-# 4. Validar en http://192.168.1.112
-
-# 5. (Solo tras confirmación) Push a GitHub
-git add -A && git commit -m "feat: ..." && git push origin main
+# 3. Validar en http://192.168.1.112
+# 4. Solo tras confirmación explícita:
+git add ... && git commit -m "..." && git push origin main
 ```
 
-### Migraciones de BD
+### Comandos útiles en Proxmox
 ```bash
-ssh vestraapp
-cd /opt/vestra/backend
-export $(grep -v '^#' .env | xargs)
-/opt/vestra/venv/bin/flask db upgrade
-```
+# Migraciones manuales (deploy.sh backend ya las ejecuta)
+ssh vestraapp "cd /opt/vestra/backend && set -a && . ./.env && set +a && /opt/vestra/venv/bin/flask db upgrade"
 
-### Acceso a la BD
-```bash
-ssh vestradb
-sudo -u postgres psql -d vestra
-```
+# Consola PostgreSQL
+ssh vestradb "sudo -u postgres psql -d vestra"
 
-### Logs
-```bash
-ssh vestraapp
-journalctl -u vestra -f           # logs de Flask/Gunicorn
-tail -f /var/log/vestra/error.log  # errores de Gunicorn
-tail -f /var/log/nginx/error.log   # errores de Nginx
+# Logs en VestraApp
+ssh vestraapp "journalctl -u vestra -n 50 --no-pager"
+ssh vestraapp "tail -n 50 /var/log/vestra/error.log /var/log/vestra/prices.log /var/log/vestra/euribor.log"
 ```
 
 ---
 
-## 8. Pendiente de implementar
+## 8. Pendiente en el roadmap
 
-### #3b — Presupuestos + Charts
-- CRUD presupuestos mensuales por categoría
-- Dashboard mejorado: saldo total, gasto del mes, top categorías
-- Gráficos Recharts: donut por categoría, línea de evolución mensual
-
-### #4 — Inversiones
-- CRUD wallets y plataformas
-- Import de operaciones (buy/sell/dividend)
-- Precios de mercado (API externa)
-- Portfolio: posición actual, P&L
-
-### #5 — Vehículos
-- CRUD vehículos
-- Log de repostajes con cálculo de consumo l/100km
-- Registro de mantenimientos con alertas por km/fecha
-- Proyectos de restauración con tasks y partes
-
-### #6 — Proyectos DIY
-- CRUD proyectos y tareas
-- Control de presupuesto y progreso
-
-### #7 — Nordigen/GoCardless
-- OAuth con ING España (open banking PSD2)
-- Sync automático de movimientos
-- Scheduler APScheduler para sync periódico
-
-### #8 — Export PDF
-- Informes mensuales con WeasyPrint
+* **#6 — Proyectos DIY:** endpoints `/api/v1/projects`, CRUD de proyectos, tareas, presupuesto y adjuntos.
+* **#7 — Open Banking (GoCardless / Nordigen):** OAuth PSD2 con ING España y sincronización automática vía APScheduler.
+* **#8 — Exportación PDF:** informes mensuales con WeasyPrint.
 
 ---
 
 ## 9. Historial de cambios
 
-| Fecha | Versión | Cambio |
-|---|---|---|
-| Jun 2026 | 0.1 | Infraestructura base: modelos, migración, auth |
-| Jun 2026 | 0.2 | Auth completo: login/register/refresh/me + frontend Login/Register |
-| Jun 2026 | 0.3a | Finance: import Excel ING, categorización, splits, edit transactions |
-| Jun 2026 | 0.3a | Migración legacy (4.578 tx, 6 años) + flag deprecated + lógica transfers (T03) |
-| Jun 2026 | 0.3a | Subcategorías (combobox por categoría) + orden determinista + autocompletado de empresa |
+| Fecha | Hito |
+|---|---|
+| Jun 2026 | **0.1 – 0.3a:** Infraestructura Proxmox, Auth JWT, importación Excel ING, categorización, splits, subcategorías y migración legacy (4.578 tx). |
+| Jun 2026 | **#3b, #4, #5 (base):** Presupuestos y Dashboard Recharts, tipo Ahorro (`T06`), módulo de Inversiones (carteras, P&L, oro físico), módulo de Vehículos (repostajes), tema claro/oscuro y PWA móvil. |
+| Jun 2026 | **#3c:** Módulo de Préstamos e hipotecas con Euríbor y simulador de amortización anticipada. |
+| Jul 2026 | Presupuestos avanzados (*Análisis mes*, *Líneas*, *Ritmo*) y pestaña *Proyección* en Inversiones. |
+| Ago 2026 | Valoraciones de mercado y mantenimiento con alertas en Vehículos; mapa de calor mensual en Dashboard. |
+| Nov 2026 | Convención de devengo `act/365` y primer vencimiento real en Préstamos (`0012`); revisión explícita de sugerencias ING en *Por categorizar*. |
