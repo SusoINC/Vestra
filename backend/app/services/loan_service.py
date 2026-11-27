@@ -22,12 +22,60 @@ def _add_months(d: date_type, m: int, day: int) -> date_type:
 
 
 def _payment(balance: float, r_month: float, n: int) -> float:
-    """Cuota constante (sistema francés)."""
+    """Cuota constante (sistema francés) con periodos mensuales idealizados:
+    cada mes devenga TIN/12 sea cual sea su duración. Es la convención de las
+    hipotecas y la que usan la mayoría de simuladores."""
     if n <= 0:
         return 0.0
     if r_month <= 1e-9:
         return balance / n
     return balance * r_month / (1 - (1 + r_month) ** -n)
+
+
+def _first_payment_date(start: date_type, day: int) -> date_type:
+    """Primer vencimiento POSTERIOR a la fecha de contratación.
+    Si el día de cargo ya había pasado ese mes, el primer recibo cae al mes
+    siguiente (antes se podía generar un vencimiento anterior a la firma)."""
+    d = _add_months(start, 0, day)
+    return d if d > start else _add_months(start, 1, day)
+
+
+def _schedule_dates(loan: Loan) -> tuple[list[date_type], list[int]]:
+    """Vencimientos y días reales devengados en cada periodo de liquidación.
+    El primer periodo va desde la contratación hasta el día anterior al primer
+    cargo, así que casi nunca mide un mes: por eso la primera cuota de un
+    préstamo real no coincide con la fórmula francesa de periodos iguales."""
+    day = loan.payment_day or 1
+    first = _first_payment_date(loan.start_date, day)
+    dates = [_add_months(first, i, day) for i in range(loan.term_months)]
+    prev = [loan.start_date] + dates[:-1]
+    return dates, [(dates[i] - prev[i]).days for i in range(len(dates))]
+
+
+def _payment_days(balance: float, annual: float, days: list[int]) -> float:
+    """Cuota constante que amortiza `balance` devengando interés por días reales
+    (base act/365, el estándar en crédito al consumo español: I = C·R·T/365).
+    Con periodos de distinta duración no hay fórmula cerrada → bisección."""
+    if not days:
+        return 0.0
+    if annual <= 1e-9:
+        return balance / len(days)
+    r = annual / 100 / 365.0
+
+    def final_balance(c: float) -> float:
+        b = balance
+        for d in days:
+            b += b * r * d - c
+        return b
+
+    lo, hi = 0.0, balance * (1 + r * sum(days)) + 1.0
+    for _ in range(80):
+        mid = (lo + hi) / 2
+        if final_balance(mid) > 0:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2
 
 
 def _euribor_lookup():
@@ -78,21 +126,25 @@ def build_schedule(loan: Loan, euribor_at, scenario_bps: float = 0.0,
             return tin
         return euribor_at(d, scenario_bps) + spread
 
+    dates, days = _schedule_dates(loan)
+    # Dos convenciones reales y no intercambiables: una hipoteca liquida TIN/12
+    # cada mes, un crédito al consumo liquida los días que dura cada periodo.
+    act365 = (loan.day_count or "months") == "act365"
+
     rows = []
     balance = P
     payment = 0.0
-    cur_r = 0.0
     cur_annual = 0.0
     for i in range(n):
-        d = _add_months(loan.start_date, i, loan.payment_day or 1)
+        d = dates[i]
         recompute = (i == 0) or (loan.rate_kind == "mixed" and i == mfm) \
             or (var_start is not None and i >= var_start and (i - var_start) % rev == 0)
         if recompute:
             cur_annual = annual_rate(i, d)
-            cur_r = cur_annual / 100 / 12
-            payment = _payment(balance, cur_r, n - i)
+            payment = (_payment_days(balance, cur_annual, days[i:]) if act365
+                       else _payment(balance, cur_annual / 100 / 12, n - i))
 
-        interest = balance * cur_r
+        interest = balance * cur_annual / 100 * (days[i] / 365.0 if act365 else 1 / 12)
         principal_paid = payment - interest
 
         extra = 0.0
@@ -109,6 +161,7 @@ def build_schedule(loan: Loan, euribor_at, scenario_bps: float = 0.0,
             "n": i + 1,
             "date": d.isoformat(),
             "year": d.year,
+            "days": days[i],
             "rate": round(cur_annual, 4),
             "payment": round(payment, 2),
             "interest": round(interest, 2),
@@ -118,7 +171,8 @@ def build_schedule(loan: Loan, euribor_at, scenario_bps: float = 0.0,
         })
         # Tras una amortización que reduce cuota, recalcular sobre el saldo y plazo restantes
         if extra > 0 and extra_mode == "cuota" and balance > 0.005:
-            payment = _payment(balance, cur_r, n - i - 1)
+            payment = (_payment_days(balance, cur_annual, days[i + 1:]) if act365
+                       else _payment(balance, cur_annual / 100 / 12, n - i - 1))
         if balance <= 0.005:
             break
     return rows
@@ -155,7 +209,7 @@ def loan_dict(loan: Loan) -> dict:
         "id": loan.id, "name": loan.name, "kind": loan.kind, "lender": loan.lender,
         "principal": float(loan.principal), "start_date": loan.start_date.isoformat(),
         "term_months": loan.term_months, "payment_day": loan.payment_day,
-        "rate_kind": loan.rate_kind,
+        "rate_kind": loan.rate_kind, "day_count": loan.day_count or "months",
         "tin_fixed": float(loan.tin_fixed) if loan.tin_fixed is not None else None,
         "mixed_fixed_months": loan.mixed_fixed_months,
         "spread": float(loan.spread) if loan.spread is not None else None,
@@ -215,6 +269,7 @@ def create_loan(user_id: str, data: dict) -> Loan:
         start_date=date_type.fromisoformat(data["start_date"]),
         term_months=int(data["term_months"]), payment_day=int(data.get("payment_day", 1)),
         rate_kind=data.get("rate_kind", "fixed"),
+        day_count=data.get("day_count") or "months",
         tin_fixed=dec("tin_fixed"), mixed_fixed_months=data.get("mixed_fixed_months") or None,
         spread=dec("spread"), revision_months=int(data.get("revision_months", 12)),
         opening_fee=dec("opening_fee") or Decimal("0"),
@@ -228,8 +283,9 @@ def create_loan(user_id: str, data: dict) -> Loan:
 
 
 def update_loan(loan: Loan, data: dict) -> Loan:
-    simple = ("name", "kind", "lender", "payment_day", "rate_kind", "revision_months",
-              "mixed_fixed_months", "status", "category_id", "account_id", "notes")
+    simple = ("name", "kind", "lender", "payment_day", "rate_kind", "day_count",
+              "revision_months", "mixed_fixed_months", "status", "category_id",
+              "account_id", "notes")
     for f in simple:
         if f in data:
             setattr(loan, f, data[f])

@@ -198,6 +198,10 @@ class Loan(db.Model):
     term_months: Mapped[int] = mapped_column(Integer, nullable=False)
     payment_day: Mapped[int] = mapped_column(Integer, default=1)
     rate_kind: Mapped[str] = mapped_column(String(16), default="fixed")  # fixed | variable | mixed
+    # Convención de devengo. "months": mes idealizado TIN/12, el habitual en
+    # hipotecas. "act365": días reales I=C·R·T/365 con primer periodo corto,
+    # el del crédito al consumo (p.ej. Préstamo NARANJA de ING, cl. 8.2/8.3).
+    day_count: Mapped[str] = mapped_column(String(8), default="months")   # months | act365
     tin_fixed: Mapped[Decimal | None] = mapped_column(Numeric(6, 4))     # % anual tramo fijo
     mixed_fixed_months: Mapped[int | None] = mapped_column(Integer)      # meses de tramo fijo (mixto)
     spread: Mapped[Decimal | None] = mapped_column(Numeric(6, 4))        # diferencial sobre euríbor
