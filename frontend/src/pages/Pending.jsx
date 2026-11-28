@@ -151,7 +151,9 @@ const PendingRow = memo(function PendingRow({ tx, val, catalogues, onChange, onC
         {confirmed
           ? <span className="text-green-400/80 text-[10px]">✓ revisado</span>
           : hasSug
-            ? <span className="text-gold-400/70 text-[10px]">✦ sugerencia ING · sin revisar</span>
+            ? <span className="text-gold-400/70 text-[10px]">
+                ✦ {tx.source === "enable_banking" ? "sugerencia histórico" : "sugerencia ING"} · sin revisar
+              </span>
             : null}
       </td>
       <td className={`px-2 py-2 text-right font-semibold whitespace-nowrap text-xs align-middle

@@ -160,6 +160,8 @@ def account_to_dict(a: Account) -> dict:
         "country": a.country,
         "balance": float(a.balance),
         "active": a.active,
+        "bank_connection_id": a.bank_connection_id,
+        "external_uid": a.external_uid,
     }
 
 

@@ -47,6 +47,7 @@ class Account(db.Model):
     bank_connection_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("bank_connections.id")
     )
+    external_uid: Mapped[str | None] = mapped_column(String(128))
 
     bank_connection: Mapped["BankConnection | None"] = relationship(
         "BankConnection", back_populates="accounts"

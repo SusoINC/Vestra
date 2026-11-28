@@ -1,7 +1,7 @@
 # Vestra — Documentación Técnica y de Uso
 
-> **Versión:** 0.9 · **Actualizado:** noviembre 2026  
-> Documento vivo — refleja el estado real en producción (migración `0012`).
+> **Versión:** 0.9.5 · **Actualizado:** noviembre 2026  
+> Documento vivo — refleja el estado real en producción (migración `0013`).
 
 ---
 
@@ -32,6 +32,7 @@ Tu Mac (código fuente)
                                               ├── Gunicorn :5000 → Flask API
                                               ├── Cron → fetch_prices.sh (22:15 diario)
                                               ├── Cron → fetch_euribor.py (06:00 día 3)
+                                              ├── Cron → sync_banks.py (08:00 y 22:30 diario)
                                               └── ──────────────────────────────
                                                               │ SQL
                                                    VestraDB (192.168.1.111)
@@ -89,6 +90,7 @@ Vestra/
 │   │   │   ├── auth_service.py
 │   │   │   ├── finance_service.py
 │   │   │   ├── import_service.py
+│   │   │   ├── enable_banking_service.py
 │   │   │   ├── budget_service.py
 │   │   │   ├── dashboard_service.py
 │   │   │   ├── loan_service.py
@@ -97,10 +99,11 @@ Vestra/
 │   │   │   └── maintenance_service.py
 │   │   ├── tasks/            ← hooks APScheduler (futuro sync bancario)
 │   │   └── utils/responses.py
-│   ├── migrations/versions/  ← 0001 a 0012 (head actual: 0012)
+│   ├── migrations/versions/  ← 0001 a 0013 (head actual: 0013)
 │   ├── scripts/
 │   │   ├── fetch_prices.py        ← precios de mercado (cron diario 22:15)
 │   │   ├── fetch_euribor.py       ← Euríbor 1Y desde BCE (cron mensual día 3)
+│   │   ├── sync_banks.py          ← sync Open Banking Enable Banking (cron 08:00 y 22:30)
 │   │   ├── import_fuel_excel.py   ← importación histórica de repostajes desde Excel
 │   │   ├── migrate_legacy.py      ← migración one-shot desde MariaDB legacy
 │   │   └── seed_subcategories.py  ← población inicial de subcategorías
@@ -170,7 +173,7 @@ Formato estándar de respuesta:
 
 ### Finance (`/api/v1/finance`)
 * **Catálogos y cuentas:** `GET /catalogues` · `GET/POST /accounts` · `PUT/DELETE /accounts/:id`
-* **Importación:** `POST /import/excel` (multipart `file`, `.xls` ING, deduplicación por MD5 incluyendo saldo)
+* **Importación y Open Banking:** `POST /import/excel` (multipart `file`, `.xls` ING) · `GET /banking/status` · `GET /banking/aspsps` · `POST /banking/auth/start` · `POST /banking/auth/complete` · `POST /banking/connections/:id/sync` (`dry_run`, `date_from`) · `DELETE /banking/connections/:id`
 * **Transacciones:** `GET /transactions` · `GET /transactions/all` · `GET /transactions/pending` · `PUT /transactions/:id/categorize` · `POST /transactions/categorize-bulk` · `PUT /transactions/:id` · `POST /transactions/:id/split` · `POST /transactions/:id/unsplit` · `DELETE /transactions/:id`
 * **Presupuestos y dashboard:** `GET/POST /budgets` · `PUT/DELETE /budgets/:id` · `GET /budgets/comparison` · `GET /budgets/annual` · `GET /budgets/category-timeline` · `GET /dashboard`
 
@@ -230,7 +233,6 @@ ssh vestraapp "tail -n 50 /var/log/vestra/error.log /var/log/vestra/prices.log /
 ## 8. Pendiente en el roadmap
 
 * **#6 — Proyectos DIY:** endpoints `/api/v1/projects`, CRUD de proyectos, tareas, presupuesto y adjuntos.
-* **#7 — Open Banking (GoCardless / Nordigen):** OAuth PSD2 con ING España y sincronización automática vía APScheduler.
 * **#8 — Exportación PDF:** informes mensuales con WeasyPrint.
 
 ---
@@ -244,4 +246,4 @@ ssh vestraapp "tail -n 50 /var/log/vestra/error.log /var/log/vestra/prices.log /
 | Jun 2026 | **#3c:** Módulo de Préstamos e hipotecas con Euríbor y simulador de amortización anticipada. |
 | Jul 2026 | Presupuestos avanzados (*Análisis mes*, *Líneas*, *Ritmo*) y pestaña *Proyección* en Inversiones. |
 | Ago 2026 | Valoraciones de mercado y mantenimiento con alertas en Vehículos; mapa de calor mensual en Dashboard. |
-| Nov 2026 | Convención de devengo `act/365` y primer vencimiento real en Préstamos (`0012`); revisión explícita de sugerencias ING en *Por categorizar*. |
+| Nov 2026 | Convención de devengo `act/365` en Préstamos (`0012`); revisión explícita de sugerencias en *Por categorizar*; **#7 Open Banking PSD2 con Enable Banking** (`0013`, sync automático de ING España 08:00/22:30, deduplicación cruzada con Excel y sugerencias por histórico). |

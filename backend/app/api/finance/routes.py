@@ -5,6 +5,7 @@ from flask_jwt_extended import get_current_user, jwt_required
 
 from ...services import (
     finance_service, import_service, budget_service, dashboard_service,
+    enable_banking_service,
 )
 from ...utils.responses import created, error, ok
 from . import bp
@@ -336,3 +337,93 @@ def budget_category_timeline():
     return ok(budget_service.category_timeline(
         user.id, cat, year, month,
         request.args.get("type_id"), request.args.get("class_id")))
+
+
+# ── Open Banking (Enable Banking PSD2) ───────────────────────────────────────
+
+def _client_ip() -> str | None:
+    fwd = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+    return fwd or request.remote_addr or None
+
+
+@bp.get("/banking/status")
+@jwt_required()
+def banking_status():
+    user = get_current_user()
+    return ok(enable_banking_service.get_status(user.id))
+
+
+@bp.get("/banking/aspsps")
+@jwt_required()
+def banking_aspsps():
+    country = request.args.get("country", "ES")
+    try:
+        return ok(enable_banking_service.list_aspsps(country))
+    except enable_banking_service.EnableBankingError as exc:
+        return error("BANKING_ERROR", str(exc), 502)
+
+
+@bp.post("/banking/auth/start")
+@jwt_required()
+def banking_auth_start():
+    user = get_current_user()
+    body = request.get_json(silent=True) or {}
+    try:
+        res = enable_banking_service.start_auth(
+            user.id,
+            aspsp_name=body.get("aspsp_name", "ING"),
+            country=body.get("country", "ES"),
+            psu_type=body.get("psu_type", "personal"),
+            valid_days=body.get("valid_days"),
+            psu_ip=_client_ip(),
+        )
+        return ok(res)
+    except enable_banking_service.EnableBankingError as exc:
+        return error("BANKING_ERROR", str(exc), 422)
+
+
+@bp.post("/banking/auth/complete")
+@jwt_required()
+def banking_auth_complete():
+    user = get_current_user()
+    body = request.get_json(silent=True) or {}
+    code_or_url = body.get("code") or body.get("callback_url") or ""
+    if not code_or_url.strip():
+        return error("MISSING_FIELDS", "Pega la URL de redirección o el código de autorización")
+    try:
+        res = enable_banking_service.complete_session(
+            user.id,
+            code_or_url,
+            aspsp_name=body.get("aspsp_name", "ING"),
+            country=body.get("country", "ES"),
+        )
+        return created(res)
+    except enable_banking_service.EnableBankingError as exc:
+        return error("BANKING_ERROR", str(exc), 422)
+
+
+@bp.post("/banking/connections/<connection_id>/sync")
+@jwt_required()
+def banking_sync(connection_id):
+    user = get_current_user()
+    body = request.get_json(silent=True) or {}
+    try:
+        res = enable_banking_service.sync_connection(
+            user.id,
+            connection_id,
+            date_from_override=body.get("date_from") or None,
+            dry_run=bool(body.get("dry_run", False)),
+            psu_ip=_client_ip(),
+        )
+        return ok(res)
+    except enable_banking_service.EnableBankingError as exc:
+        return error("BANKING_ERROR", str(exc), 422)
+
+
+@bp.delete("/banking/connections/<connection_id>")
+@jwt_required()
+def banking_delete_connection(connection_id):
+    user = get_current_user()
+    if not enable_banking_service.delete_connection(user.id, connection_id):
+        return error("NOT_FOUND", "Conexión bancaria no encontrada", 404)
+    return ok({"message": "Conexión bancaria desvinculada"})

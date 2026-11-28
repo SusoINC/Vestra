@@ -89,17 +89,18 @@ def _make_external_id(
 def _extract_company(description: str) -> str:
     """Best-effort company name extraction from ING description strings."""
     desc = str(description or "").strip()
-    for prefix in ("Pago en ", "Bizum enviado a ", "Recibo ", "Recibo GC RE ",
+    # Prefijos más específicos primero ("Recibo GC RE " antes de "Recibo ")
+    for prefix in ("Pago en ", "Bizum enviado a ", "Recibo GC RE ", "Recibo ",
                    "Transferencia emitida a ", "Transferencia recibida de "):
         if desc.startswith(prefix):
             rest = desc[len(prefix):]
-            # Stop at first uppercase-after-lowercase word boundary or multiple spaces
             parts = rest.split()
             company_parts = []
-            for p in parts[:5]:
+            # Códigos de país frecuentes en pagos con tarjeta (evitar confundir "DE"/"LA"/"EL"/"SA"/"SL")
+            country_codes = {"ES", "FR", "IT", "PT", "GB", "UK", "NL", "LU", "IE", "US", "CH", "AT", "BE"}
+            for idx, p in enumerate(parts[:6]):
                 company_parts.append(p)
-                # If part is a 2-char country code (ES, LU, DE…) stop
-                if len(p) == 2 and p.isupper():
+                if idx >= 1 and (p in country_codes or (p == "DE" and idx == len(parts) - 1)):
                     break
             return " ".join(company_parts).strip()
     return desc[:40]
@@ -199,11 +200,24 @@ def import_ing_excel(file_bytes: bytes, user_id: str) -> dict:
     if rows:
         account.balance = Decimal(str(rows[0]["saldo"]))
 
+    # Protección cruzada: si ya hay movimientos de Open Banking (enable_banking)
+    # en esta cuenta, evitar duplicarlos si se sube un Excel de respaldo.
+    from datetime import date as _date_type
+    eb_existing = db.session.execute(
+        select(Transaction.id, Transaction.op_date, Transaction.amount).where(
+            Transaction.user_id == user_id,
+            Transaction.account_id == account.id,
+            Transaction.parent_id == None,
+            Transaction.source == "enable_banking",
+        )
+    ).all()
+    used_eb_ids: set[str] = set()
+
     imported = 0
     skipped = 0
 
     for r in rows:
-        # Deduplication
+        # Deduplication (Excel vs Excel)
         existing = db.session.execute(
             select(Transaction).where(
                 Transaction.external_id == r["external_id"],
@@ -212,6 +226,21 @@ def import_ing_excel(file_bytes: bytes, user_id: str) -> dict:
         ).scalars().first()
 
         if existing:
+            skipped += 1
+            continue
+
+        # Cross-deduplication (Excel vs Enable Banking, 1-a-1, ±2 días)
+        r_date = _date_type.fromisoformat(r["op_date"])
+        r_amt = Decimal(str(r["amount"])).quantize(Decimal("0.01"))
+        matched_eb = None
+        for eb_id, eb_date, eb_amt in eb_existing:
+            if eb_id in used_eb_ids:
+                continue
+            if eb_amt == r_amt and abs((eb_date - r_date).days) <= 2:
+                matched_eb = eb_id
+                break
+        if matched_eb:
+            used_eb_ids.add(matched_eb)
             skipped += 1
             continue
 

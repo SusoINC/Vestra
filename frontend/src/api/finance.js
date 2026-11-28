@@ -52,6 +52,17 @@ const financeApi = {
 
   // Dashboard
   getDashboard: (params = {}) => axiosClient.get("/finance/dashboard", { params }),
+
+  // Open Banking (Enable Banking PSD2)
+  getBankingStatus: () => axiosClient.get("/finance/banking/status"),
+  getBankingAspsps: (country = "ES") =>
+    axiosClient.get("/finance/banking/aspsps", { params: { country } }),
+  startBankingAuth: (data) => axiosClient.post("/finance/banking/auth/start", data),
+  completeBankingAuth: (data) => axiosClient.post("/finance/banking/auth/complete", data),
+  syncBankConnection: (id, data = {}) =>
+    axiosClient.post(`/finance/banking/connections/${id}/sync`, data),
+  deleteBankConnection: (id) =>
+    axiosClient.delete(`/finance/banking/connections/${id}`),
 };
 
 export default financeApi;

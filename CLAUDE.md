@@ -14,8 +14,8 @@ Monorepo en `/Users/jmsantiago/Documents/Github/Vestra`.
 | Backend | Python 3.13 · Flask 3.1 · SQLAlchemy 2.0 · Alembic / Flask-Migrate |
 | Base de datos | PostgreSQL 17 (LXC separado) |
 | Auth | `flask-jwt-extended` · access 15 min · refresh 30 días · `bcrypt` |
-| Scheduler / Cron | Cron en `VestraApp` (precios diarios y Euríbor mensual) · APScheduler listo |
-| Import bancario | `pandas` + `xlrd` / `openpyxl` (Excel ING `.xls` y Excel repostajes) |
+| Scheduler / Cron | Cron en `VestraApp` (precios diarios, Euríbor mensual y sync bancario 08:00/22:30) · APScheduler listo |
+| Import bancario | `pandas` + `xlrd` / `openpyxl` (Excel ING `.xls` y Excel repostajes) · Open Banking PSD2 (`Enable Banking`, RS256 JWT) |
 | Datos de mercado | `yfinance` (acciones/ETFs/cripto/oro spot) · ECB Data Portal (Euríbor 1Y y DFR) |
 | PDF export | WeasyPrint (dependencias instaladas, módulo #8 pendiente) |
 | Frontend | React 18 · Vite 5 · React Router v6 · Tailwind CSS v3 · PWA |
@@ -43,13 +43,14 @@ ssh vestraapp  # acceso directo a la app
 - Frontend servido: `/opt/vestra/frontend/`
 - Fuentes frontend: `/opt/vestra/frontend-src/`
 - Venv Python: `/opt/vestra/venv/`
-- Logs: `/var/log/vestra/` (`error.log`, `prices.log`, `euribor.log`)
-- Config app: `/opt/vestra/backend/.env`
+- Logs: `/var/log/vestra/` (`error.log`, `prices.log`, `euribor.log`, `bank_sync.log`)
+- Config app: `/opt/vestra/backend/.env` + clave privada Open Banking `/opt/vestra/enable_banking.pem` (`chmod 600`, fuera de `/backend/` para protegerla de `rsync --delete`)
 - Servicio: `systemctl restart vestra` / `systemctl reload nginx`
 
 **Cron jobs activos en VestraApp (`crontab -l`):**
 - `15 22 * * *` → `/opt/vestra/fetch_prices.sh` (precios de mercado diarios → `prices.log`)
 - `0 6 3 * *` → `scripts/fetch_euribor.py` (Euríbor mensual del BCE el día 3 → `euribor.log`)
+- `0 8 * * *` y `30 22 * * *` → `scripts/sync_banks.py` (Open Banking Enable Banking → `bank_sync.log`)
 
 ---
 
@@ -105,7 +106,7 @@ ssh vestraapp  # acceso directo a la app
 | #4 | Inversiones (carteras, plataformas, operaciones, análisis símbolo, proyección, oro físico, precios) | ✅ Completo |
 | #5 | Vehículos (repostajes/consumo, valoraciones con comparables, catálogo de mantenimiento con alertas) | ✅ Completo |
 | #6 | Proyectos DIY (modelos creados en `models/project.py`, rutas/UI pendientes) | ⏳ Pendiente |
-| #7 | Integración GoCardless/Nordigen (open banking ING real-time) | ⏳ Pendiente |
+| #7 | Open Banking PSD2 con Enable Banking (ING España, sync automático 180d, vista previa y dedup cruzada) | ✅ Completo |
 | #8 | Export PDF con WeasyPrint | ⏳ Pendiente |
 | Migration | Importar datos legacy (MariaDB dump, 4.578 tx + inversiones + presupuestos) | ✅ Completo |
 
@@ -144,7 +145,7 @@ ssh vestraapp  # acceso directo a la app
 
 ---
 
-## Migraciones Alembic (head actual: `0012`)
+## Migraciones Alembic (head actual: `0013`)
 
 ```
 0001 → Esquema inicial (26 tablas)
@@ -159,6 +160,7 @@ ssh vestraapp  # acceso directo a la app
 0010 → Tabla vehicle_valuations (valoración de mercado de vehículos)
 0011 → Catálogo de mantenimientos (mecánicos/legales) y filtro por combustible
 0012 → Columna loans.day_count (convención months vs act365)
+0013 → Columna accounts.external_uid (vínculo de cuentas Open Banking Enable Banking)
 ```
 
 `./deploy.sh backend` ejecuta automáticamente `flask db upgrade`. Manualmente en `VestraApp`:

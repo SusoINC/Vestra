@@ -30,6 +30,17 @@ class Config:
         "NORDIGEN_BASE_URL", "https://bankaccountdata.gocardless.com/api/v2"
     )
 
+    ENABLE_BANKING_APP_ID = os.environ.get("ENABLE_BANKING_APP_ID", "")
+    ENABLE_BANKING_KEY_PATH = os.environ.get(
+        "ENABLE_BANKING_KEY_PATH", "/opt/vestra/enable_banking.pem"
+    )
+    ENABLE_BANKING_REDIRECT_URL = os.environ.get(
+        "ENABLE_BANKING_REDIRECT_URL", "https://localhost/bank/callback"
+    )
+    ENABLE_BANKING_BASE_URL = os.environ.get(
+        "ENABLE_BANKING_BASE_URL", "https://api.enablebanking.com"
+    )
+
 
 class DevelopmentConfig(Config):
     DEBUG = True
